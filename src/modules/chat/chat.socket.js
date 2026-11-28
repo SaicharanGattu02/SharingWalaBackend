@@ -190,6 +190,9 @@ export const initiateCallSession = async ({
     callType,
     conversationId: conversationId || (toUserId && toUserId.startsWith('trip_') ? toUserId : null),
     timestamp: new Date().toISOString(),
+    // Server time this call started. Phones use it to tell a late copy of
+    // an already-finished call apart from a new call (see call:ended endedAt).
+    callStartedAt: Date.now(),
   };
 
   console.log(`📞 [Call] initiateCallSession from ${callerId} (${payload.callerName}) ➔ to users:`, targets);
@@ -236,7 +239,7 @@ export const initiateCallSession = async ({
         callerAvatar: payload.callerAvatar,
         callType: payload.callType,
         conversationId: payload.conversationId,
-        callStartedAt: session.createdAt,
+        callStartedAt: payload.callStartedAt,
         attempt,
       }).catch((err) => console.error('FCM call push error:', err));
     sendPush(1);
@@ -775,14 +778,19 @@ export const registerChatSocketHandlers = (io, socket) => {
     const targets = await resolveTargetUsers(toUserId, null, userId);
     const targetId = targets[0] || toUserId;
     endSessionBetween(userId, targetId);
+    // endedAt: every call from this user that started at or before this
+    // server time is over — the receiver ignores late copies of it.
+    const endedAt = Date.now();
     io.to(`user:${targetId}`).emit('call:ended', {
       byUserId: userId,
       reason,
+      endedAt,
     });
     // Send high-priority data push so recipient's device stops ringing if in background or killed
     sendCallEndedPush({
       recipientUserId: targetId,
       callerId: userId,
+      endedAt,
     }).catch(() => {});
   });
 
@@ -804,11 +812,13 @@ export const registerChatSocketHandlers = (io, socket) => {
             if (current !== session || current.accepted) return;
             console.log(`📞 [Call] Caller ${userId} offline — ending ringing call to ${session.calleeId}`);
             endSession(session.calleeId);
+            const endedAt = Date.now();
             io.to(`user:${session.calleeId}`).emit('call:ended', {
               byUserId: userId,
               reason: 'CALLER_DISCONNECTED',
+              endedAt,
             });
-            sendCallEndedPush({ recipientUserId: session.calleeId, callerId: userId }).catch(() => {});
+            sendCallEndedPush({ recipientUserId: session.calleeId, callerId: userId, endedAt }).catch(() => {});
           }, CALLER_OFFLINE_GRACE_MS);
         });
 

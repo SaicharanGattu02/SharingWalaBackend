@@ -322,7 +322,7 @@ export const sendIncomingCallPush = async ({
  * Send High-Priority Call Ended / Cancelled Push Notification
  * Silences background ringtone and cancels incoming call notification on receiver device
  */
-export const sendCallEndedPush = async ({ recipientUserId, callerId }) => {
+export const sendCallEndedPush = async ({ recipientUserId, callerId, endedAt }) => {
   if (!firebaseApp) return false;
   const targetUserId = await resolvePushUserId(recipientUserId, callerId);
   const tokens = await getDeliverableTokens(targetUserId);
@@ -331,6 +331,9 @@ export const sendCallEndedPush = async ({ recipientUserId, callerId }) => {
   const payloadData = {
     type: 'CALL_ENDED',
     callerId: String(callerId || ''),
+    // Server time the call ended: the phone ignores any late copy of a call
+    // from this caller that started at or before it.
+    endedAt: String(Number(endedAt) || Date.now()),
     timestamp: new Date().toISOString(),
   };
 

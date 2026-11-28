@@ -97,10 +97,13 @@ export const reportCallEnded = asyncHandler(async (req, res) => {
   const targetId = targets[0] || rawTarget;
 
   endSessionBetween(actorId, targetId);
+  // Calls from actorId that started at or before this server time are over.
+  const endedAt = Date.now();
   try {
     getIO().to(`user:${targetId}`).emit('call:ended', {
       byUserId: actorId,
       reason,
+      endedAt,
     });
   } catch (err) {
     console.warn('⚠️ [Call] Failed to emit call:ended:', err.message);
@@ -108,6 +111,7 @@ export const reportCallEnded = asyncHandler(async (req, res) => {
   sendCallEndedPush({
     recipientUserId: targetId,
     callerId: actorId,
+    endedAt,
   }).catch(() => {});
 
   res.status(200).json(new ApiResponse(200, { success: true }, 'Call end dispatched'));
