@@ -268,7 +268,7 @@ const loadConfig = () => {
           title: 'Update Available',
           message: 'A newer version of SharingWala is available.',
           releaseNotes: [],
-          storeUrl: 'https://play.google.com/store/apps/details?id=com.sharingwala.app',
+          storeUrl: 'https://play.google.com/store/apps/details?id=com.sharingwala',
           enabled: false,
         },
         ios: {
