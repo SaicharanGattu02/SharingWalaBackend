@@ -15,12 +15,16 @@ import {
   isDuplicateInitiation,
   markAccepted,
   markCalleeReady,
+  markRinging,
+  needsPushRetry,
   startSession,
 } from './call.session.js';
 
 const ALLOWED_MESSAGE_TYPES = new Set(['TEXT', 'LOCATION_SHARE', 'IMAGE', 'SYSTEM_ALERT', 'MISSED_CALL']);
 const CALLER_OFFLINE_GRACE_MS = 15 * 1000;
 const REDELIVER_INCOMING_WITHIN_MS = 45 * 1000;
+/** Re-send the call push if the receiver's phone hasn't reported ringing yet. */
+const PUSH_RETRY_DELAYS_MS = [6 * 1000, 15 * 1000];
 
 /** Replay WebRTC signals the callee missed while its app was waking up. */
 const replaySignals = (io, calleeId, callerId, signals) => {
@@ -61,6 +65,7 @@ export const notifyCallRinging = async ({ callerId, receiverId, conversationId, 
   } catch (_) {}
 
   console.log(`📞 [Socket/API] Dispatching call:ringing from receiver ${receiverId} to caller ${targetId}`);
+  if (receiverId) markRinging(receiverId, targetId);
   try {
     const io = getIO();
     if (fromSocket && receiverId) {
@@ -213,22 +218,38 @@ export const initiateCallSession = async ({
       console.log(`📞 [Call] Ignoring duplicate initiation ${callerId} ➔ ${targetId}`);
       return;
     }
-    startSession({ callerId, calleeId: targetId, payload });
+    const session = startSession({ callerId, calleeId: targetId, payload });
 
     // 1. Live WebSocket delivery for Foreground / Locked / Active Background states
     if (io) {
       io.to(`user:${targetId}`).emit('call:incoming', payload);
     }
 
-    // 2. High-Priority Data-Only FCM Push for Killed / Swiped Away states
-    sendIncomingCallPush({
-      recipientUserId: targetId,
-      callerId: payload.callerId,
-      callerName: payload.callerName,
-      callerAvatar: payload.callerAvatar,
-      callType: payload.callType,
-      conversationId: payload.conversationId,
-    }).catch((err) => console.error('FCM call push error:', err));
+    // 2. High-Priority Data-Only FCM Push for Locked / Background / Killed states.
+    // Always sent: a locked phone often still looks "online" (its socket has
+    // not timed out yet) while the app is frozen and can't ring from it.
+    const sendPush = (attempt) =>
+      sendIncomingCallPush({
+        recipientUserId: targetId,
+        callerId: payload.callerId,
+        callerName: payload.callerName,
+        callerAvatar: payload.callerAvatar,
+        callType: payload.callType,
+        conversationId: payload.conversationId,
+        callStartedAt: session.createdAt,
+        attempt,
+      }).catch((err) => console.error('FCM call push error:', err));
+    sendPush(1);
+
+    // 3. Retry while the receiver's phone hasn't confirmed it is ringing.
+    // A phone in deep sleep (Doze) or on a flaky network can miss or delay
+    // the first push; the app ignores repeats of a call it already rings.
+    PUSH_RETRY_DELAYS_MS.forEach((delay, i) => {
+      const timer = setTimeout(() => {
+        if (needsPushRetry(session)) sendPush(i + 2);
+      }, delay);
+      session.pushRetryTimers.push(timer);
+    });
   });
 
   if (conversationId && io) {
@@ -617,9 +638,20 @@ export const registerChatSocketHandlers = (io, socket) => {
     console.log(`📞 [Socket] call:accept from ${userId} to caller ${targetId}`);
     // Deliver any offer/ICE the receiver has not seen yet before telling the caller.
     replaySignals(io, userId, targetId, markAccepted(userId, targetId));
+
+    // One shared "call connected" moment for BOTH phones, so caller and
+    // receiver show exactly the same call duration (WhatsApp-style). Each app
+    // anchors its timer to this server instant instead of its own clock.
+    const connectedAt = Date.now();
+    const timing = { connectedAt, serverNow: Date.now() };
     io.to(`user:${targetId}`).emit('call:accepted', {
       receiverId: userId,
       receiverName: socket.user.displayName || socket.user.username,
+      ...timing,
+    });
+    io.to(`user:${userId}`).emit('call:connected', {
+      callerId: targetId,
+      ...timing,
     });
   });
 

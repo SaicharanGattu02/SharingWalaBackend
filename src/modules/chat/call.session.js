@@ -59,6 +59,8 @@ export const startSession = ({ callerId, calleeId, payload }) => {
     createdAt: now(),
     accepted: false,
     calleeReady: false, // receiver's app is connected and listening
+    ringing: false, // receiver's phone confirmed it is ringing (socket or push)
+    pushRetryTimers: [],
     pendingSignals: [],
     expiryTimer: null,
     callerOfflineTimer: null,
@@ -108,6 +110,7 @@ export const markAccepted = (calleeId, callerId) => {
 export function endSession(calleeId) {
   const session = sessionsByCallee.get(calleeId);
   if (!session) return null;
+  clearPushRetries(session);
   if (session.expiryTimer) clearTimeout(session.expiryTimer);
   if (session.callerOfflineTimer) clearTimeout(session.callerOfflineTimer);
   sessionsByCallee.delete(calleeId);
@@ -128,3 +131,30 @@ export const getUnansweredOutgoingSessions = (callerId) =>
   Array.from(sessionsByCallee.values()).filter(
     (s) => s.callerId === callerId && !s.accepted && !isExpired(s)
   );
+
+/** Receiver's phone reported it is ringing: no more push retries needed. */
+export const markRinging = (calleeId, callerId) => {
+  const session = getSessionForCallee(calleeId);
+  if (!session || (callerId && session.callerId !== callerId)) return;
+  session.ringing = true;
+  clearPushRetries(session);
+};
+
+/**
+ * True while this exact session still waits for the receiver's phone to ring
+ * (not answered, not confirmed ringing, not replaced by a newer call).
+ */
+export const needsPushRetry = (session) =>
+  Boolean(
+    session &&
+      sessionsByCallee.get(session.calleeId) === session &&
+      !session.accepted &&
+      !session.ringing &&
+      !isExpired(session)
+  );
+
+export function clearPushRetries(session) {
+  if (!session?.pushRetryTimers) return;
+  session.pushRetryTimers.forEach((t) => clearTimeout(t));
+  session.pushRetryTimers = [];
+}

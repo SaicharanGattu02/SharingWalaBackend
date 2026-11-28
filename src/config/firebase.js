@@ -220,6 +220,9 @@ const resolvePushUserId = async (recipientUserId, excludeUserId = null) => {
   return targetUserId;
 };
 
+/** How long a call rings before the caller's app gives up (matches the app's 35s timeout). */
+export const CALL_RING_WINDOW_MS = 35 * 1000;
+
 /**
  * Send High-Priority Incoming Call Push Notification
  * Wakes up device in background/killed/locked state and triggers the full-screen IncomingCallScreen
@@ -231,9 +234,20 @@ export const sendIncomingCallPush = async ({
   callerAvatar,
   callType = 'AUDIO',
   conversationId,
+  callStartedAt, // ms epoch when the caller started dialing (retries keep the original)
+  attempt = 1,
 }) => {
   if (!firebaseApp) {
     console.warn('⚠️ [Firebase Admin] Cannot send push notification: Firebase not initialized');
+    return false;
+  }
+
+  // The caller gives up after CALL_RING_WINDOW_MS. A push delivered after that
+  // would ring a call that no longer exists, so FCM must drop it instead.
+  const startedAt = Number(callStartedAt) || Date.now();
+  const remainingMs = CALL_RING_WINDOW_MS - (Date.now() - startedAt);
+  if (remainingMs < 3000) {
+    console.log(`ℹ️ [FCM] Skipping call push attempt ${attempt}: ring window is over`);
     return false;
   }
 
@@ -245,12 +259,14 @@ export const sendIncomingCallPush = async ({
     return false;
   }
 
-  console.log(`📲 [FCM] Sending high-priority incoming call push to user ${targetUserId} (${tokens.length} devices)`);
+  console.log(`📲 [FCM] Sending high-priority incoming call push (attempt ${attempt}) to user ${targetUserId} (${tokens.length} devices)`);
 
-  // NOTE: For Android VoIP / Incoming calls to wake up from killed/swiped-from-recents state,
-  // the push MUST be a pure DATA-ONLY payload (no top-level 'notification' block).
-  // A top-level 'notification' key causes Android OS to swallow the message in the tray,
-  // bypassing Flutter's _firebaseMessagingBackgroundHandler!
+  // For Android the push MUST be DATA-ONLY (no 'notification' block).
+  // With a 'notification' block Android shows a plain tray notification by
+  // itself: it beeps once, has no Answer/Decline buttons, no full-screen
+  // lock-screen UI, and its tap did nothing (no FLUTTER_NOTIFICATION_CLICK
+  // activity). Data-only lets the app's background handler post the real
+  // ringing full-screen call notification in locked and killed states.
   const payloadData = {
     type: 'CALL_INCOMING',
     callerId: String(callerId || ''),
@@ -261,6 +277,8 @@ export const sendIncomingCallPush = async ({
     title: `Incoming ${callType === 'VIDEO' ? 'Video' : 'Voice'} Call`,
     body: `${callerName || 'Someone'} is calling you...`,
     timestamp: new Date().toISOString(),
+    callStartedAt: String(startedAt),
+    attempt: String(attempt),
   };
 
   const results = await Promise.allSettled(
@@ -268,29 +286,18 @@ export const sendIncomingCallPush = async ({
       getMessaging(firebaseApp).send({
         token,
         data: payloadData,
-        // Include OS notification fallback so Android still rings/alerts on
-        // call_channel_v8 even if the app was swiped away and the OS blocks
-        // the background Dart isolate.
-        notification: {
-          title: payloadData.title,
-          body: payloadData.body,
-        },
         android: {
+          // 'high' wakes the phone from Doze (locked / screen off).
           priority: 'high',
-          ttl: 60 * 1000, // 60 seconds (ttl in Firebase Admin SDK is in milliseconds)
-          notification: {
-            channelId: 'call_channel_v8',
-            tag: 'incoming_call',
-            sound: 'share2go_ring',
-            priority: 'max',
-            defaultVibrateTimings: true,
-            clickAction: 'FLUTTER_NOTIFICATION_CLICK',
-            visibility: 'public',
-          },
+          // Never deliver after the caller has given up (ttl is in ms).
+          ttl: remainingMs,
+          // Retries of the same call replace each other if both are queued.
+          collapseKey: `call_${payloadData.callerId}`,
         },
         apns: {
           headers: {
             'apns-priority': '10',
+            'apns-expiration': String(Math.floor((Date.now() + remainingMs) / 1000)),
           },
           payload: {
             aps: {
