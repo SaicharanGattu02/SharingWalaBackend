@@ -565,29 +565,53 @@ export const getDashboardStats = async () => {
   );
 };
 
+/** The last [count] calendar months (oldest first) as { label, start, end }. */
+const lastMonths = (count = 6) => {
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const now = new Date();
+  const months = [];
+  for (let i = count - 1; i >= 0; i--) {
+    const start = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const end = new Date(now.getFullYear(), now.getMonth() - i + 1, 1);
+    months.push({ label: MONTHS[start.getMonth()], start, end });
+  }
+  return months;
+};
+
+// Real numbers from the database (was hard-coded sample data before).
 export const getDashboardCharts = async () => {
-  return {
-    rideTrends: [
-      { month: 'Jan', rides: 240, bookings: 520 },
-      { month: 'Feb', rides: 310, bookings: 680 },
-      { month: 'Mar', rides: 420, bookings: 950 },
-      { month: 'Apr', rides: 560, bookings: 1240 },
-      { month: 'May', rides: 680, bookings: 1530 },
-      { month: 'Jun', rides: 820, bookings: 1910 },
-    ],
-    modeDistribution: [
-      { mode: 'CAR', count: 62 },
-      { mode: 'BIKE', count: 38 },
-    ],
-    userGrowth: [
-      { month: 'Jan', count: 180 },
-      { month: 'Feb', count: 260 },
-      { month: 'Mar', count: 410 },
-      { month: 'Apr', count: 620 },
-      { month: 'May', count: 890 },
-      { month: 'Jun', count: 1248 },
-    ],
-  };
+  const months = lastMonths(6);
+  const inMonth = (m) => ({ gte: m.start, lt: m.end });
+
+  return await withDbTimeout(
+    async () => {
+      const [rides, bookings, users, carRides, bikeRides] = await Promise.all([
+        Promise.all(months.map((m) => prisma.ride.count({ where: { createdAt: inMonth(m) } }))),
+        Promise.all(months.map((m) => prisma.booking.count({ where: { createdAt: inMonth(m) } }))),
+        Promise.all(months.map((m) => prisma.user.count({ where: { createdAt: inMonth(m) } }))),
+        prisma.ride.count({ where: { vehicle: { vehicleType: 'CAR' } } }),
+        prisma.ride.count({ where: { vehicle: { vehicleType: 'BIKE' } } }),
+      ]);
+
+      return {
+        rideTrends: months.map((m, i) => ({ month: m.label, rides: rides[i], bookings: bookings[i] })),
+        modeDistribution: [
+          { mode: 'CAR', count: carRides },
+          { mode: 'BIKE', count: bikeRides },
+        ],
+        userGrowth: months.map((m, i) => ({ month: m.label, count: users[i] })),
+      };
+    },
+    // Database unavailable: empty charts (never made-up numbers).
+    () => ({
+      rideTrends: months.map((m) => ({ month: m.label, rides: 0, bookings: 0 })),
+      modeDistribution: [
+        { mode: 'CAR', count: 0 },
+        { mode: 'BIKE', count: 0 },
+      ],
+      userGrowth: months.map((m) => ({ month: m.label, count: 0 })),
+    })
+  );
 };
 
 export const getDashboardRecentActivities = async () => {

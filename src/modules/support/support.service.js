@@ -85,8 +85,8 @@ export const createSupportTicket = async (data, user = null) => {
     subject: data.subject,
     message: data.message,
     status: 'OPEN',
-    priority: data.category === 'ACCOUNT_DEACTIVATED' ? 'HIGH' : 'NORMAL',
-    source: 'APP_INACTIVE_SHEET',
+    priority: ['ACCOUNT_DEACTIVATED', 'SAFETY'].includes(data.category) ? 'HIGH' : 'NORMAL',
+    source: data.source || 'APP_INACTIVE_SHEET',
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };

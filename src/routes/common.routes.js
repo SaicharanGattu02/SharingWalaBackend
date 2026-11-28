@@ -7,6 +7,7 @@ import communityRoutes from '../modules/communities/community.routes.js';
 import healthRoutes from '../modules/health/health.routes.js';
 import commonRoutes from '../modules/common/common.routes.js';
 import supportRoutes from '../modules/support/support.routes.js';
+import publicRoutes from '../modules/public/public.routes.js';
 import uploadRoutes from '../modules/upload/upload.routes.js';
 import { userSosRouter } from '../modules/sos/sos.routes.js';
 import notificationRoutes from '../modules/notification/notification.routes.js';
@@ -53,6 +54,9 @@ router.use('/upload', uploadRoutes);
 // 🎫 Help & Customer Support
 router.use('/common/support', supportRoutes);
 router.use('/support', supportRoutes);
+
+// 🌐 Public website data (aggregate, privacy-safe)
+router.use('/public', publicRoutes);
 
 // 📢 Common Banners & Dynamic App Configuration
 router.use('/common', commonRoutes);
