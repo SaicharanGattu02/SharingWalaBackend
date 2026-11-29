@@ -2,6 +2,7 @@ import { prisma } from '../../config/db.js';
 import { ApiError } from '../../utils/apiError.js';
 import * as parkingService from '../parking/parking.service.js';
 import * as userService from '../user/user.service.js';
+import * as strangerService from '../stranger/stranger.service.js';
 import { analyzeMessage } from './wala_ai.nlu.js';
 import { retrieveKnowledge } from './wala_ai.knowledge.js';
 
@@ -77,17 +78,17 @@ async function getOrCreateSession(userId, sessionId) {
 }
 
 async function toolSearchRides({ origin, destination, mode, seats, maxPrice }) {
-  const modeFilter =
-    mode === 'bike' ? 'BIKEPOOL' : mode === 'car' ? 'CARPOOL' : undefined;
+  const vehicleTypeFilter =
+    mode === 'bike' ? 'BIKE' : mode === 'car' ? 'CAR' : undefined;
 
   const rides = await prisma.ride.findMany({
     where: {
       status: { in: ['PUBLISHED', 'FULL'] },
       availableSeats: { gte: seats || 1 },
-      ...(modeFilter ? { mode: modeFilter } : {}),
+      ...(vehicleTypeFilter ? { vehicle: { vehicleType: vehicleTypeFilter } } : {}),
       ...(origin ? { startLocationName: { contains: origin } } : {}),
       ...(destination ? { endLocationName: { contains: destination } } : {}),
-      ...(maxPrice ? { pricePerSeat: { lte: maxPrice } } : {}),
+      ...(maxPrice ? { pricing: { costPerSeat: { lte: maxPrice } } } : {}),
     },
     include: {
       driver: {
@@ -95,29 +96,34 @@ async function toolSearchRides({ origin, destination, mode, seats, maxPrice }) {
           user: { select: { id: true, displayName: true } },
         },
       },
-      vehicle: { select: { vehicleName: true, vehicleType: true } },
+      vehicle: { select: { make: true, model: true, vehicleType: true } },
+      pricing: { select: { costPerSeat: true } },
     },
-    orderBy: { departureTime: 'asc' },
+    orderBy: { departureAt: 'asc' },
     take: 5,
   });
 
-  return rides.map((r) => ({
-    type: 'RIDE',
-    id: r.id,
-    title: `${r.startLocationName} → ${r.endLocationName}`,
-    subtitle: `${r.mode === 'BIKEPOOL' ? 'Bikepool' : 'Carpool'} • ${r.availableSeats} seat(s) • ₹${Number(r.pricePerSeat).toFixed(0)}/seat`,
-    meta: `Host: ${r.driver?.user?.displayName || 'Captain'} • ${new Date(r.departureTime).toLocaleString()}`,
-    route: '/ride-details',
-    routeExtra: { rideId: r.id },
-    actionLabel: 'Book Ride',
-    confirmAction: {
-      type: 'BOOK_RIDE',
-      rideId: r.id,
-      seats: seats || 1,
+  return rides.map((r) => {
+    const costPerSeat = Number(r.pricing?.costPerSeat ?? 0);
+    const isBike = r.vehicle?.vehicleType === 'BIKE';
+    return {
+      type: 'RIDE',
+      id: r.id,
       title: `${r.startLocationName} → ${r.endLocationName}`,
-      pricePerSeat: Number(r.pricePerSeat),
-    },
-  }));
+      subtitle: `${isBike ? 'Bikepool' : 'Carpool'} • ${r.availableSeats} seat(s) • ₹${costPerSeat.toFixed(0)}/seat`,
+      meta: `Host: ${r.driver?.user?.displayName || 'Captain'} • ${new Date(r.departureAt).toLocaleString()}`,
+      route: '/ride-details',
+      routeExtra: { rideId: r.id },
+      actionLabel: 'Book Ride',
+      confirmAction: {
+        type: 'BOOK_RIDE',
+        rideId: r.id,
+        seats: seats || 1,
+        title: `${r.startLocationName} → ${r.endLocationName}`,
+        pricePerSeat: costPerSeat,
+      },
+    };
+  });
 }
 
 async function toolSearchParking({ lat, lng, query, vehicleType }) {
@@ -149,7 +155,7 @@ async function toolGetMyBookings(userId) {
             id: true,
             startLocationName: true,
             endLocationName: true,
-            departureTime: true,
+            departureAt: true,
             status: true,
           },
         },
@@ -166,8 +172,8 @@ async function toolGetMyBookings(userId) {
       type: 'RIDE_BOOKING',
       id: b.id,
       title: `${b.ride?.startLocationName || 'Pickup'} → ${b.ride?.endLocationName || 'Drop'}`,
-      subtitle: `Ride Booking • ${b.status} • ${b.seatsBooked} seat(s) • ₹${Number(b.totalFare).toFixed(0)}`,
-      meta: b.ride?.departureTime ? new Date(b.ride.departureTime).toLocaleString() : '',
+      subtitle: `Ride Booking • ${b.status} • ${b.seatsRequested} seat(s) • ₹${Number(b.totalCostContribution).toFixed(0)}`,
+      meta: b.ride?.departureAt ? new Date(b.ride.departureAt).toLocaleString() : '',
       route: b.status === 'ACCEPTED' && b.ride?.status === 'IN_PROGRESS' ? '/active-ride' : '/my-rides',
       routeExtra: { rideId: b.rideId },
       actionLabel: 'View Ride',
@@ -196,6 +202,106 @@ async function toolGetMyBookings(userId) {
   }
 
   return cards;
+}
+
+async function toolSearchStranger({ query, userId }) {
+  const q = String(query || '').trim().toLowerCase();
+  const [trips, plans, meetups] = await Promise.all([
+    strangerService.getStrangerTrips({}, userId).catch(() => []),
+    strangerService.getStrangerPlans({}, userId).catch(() => []),
+    strangerService.getStrangerMeetups({}, userId).catch(() => []),
+  ]);
+
+  const filterMatch = (text) => !q || String(text || '').toLowerCase().includes(q);
+  const cards = [];
+
+  for (const t of (Array.isArray(trips) ? trips : []).slice(0, 8)) {
+    const label = `${t.title || ''} ${t.origin || ''} ${t.destination || ''}`;
+    if (!filterMatch(label)) continue;
+    cards.push({
+      type: 'STRANGER_TRIP',
+      id: t.id,
+      title: t.title || `${t.origin || 'Start'} → ${t.destination || 'Trip'}`,
+      subtitle: `Stranger Trip • ${t.availableSeats ?? t.seatsLeft ?? ''} seat(s) • ₹${t.pricePerPerson ?? t.price ?? 0}`,
+      meta: `${t.date || ''} ${t.time || ''}`.trim(),
+      route: '/stranger-mode',
+      actionLabel: 'Open Stranger Mode',
+    });
+    if (cards.length >= 3) break;
+  }
+
+  for (const p of (Array.isArray(plans) ? plans : []).slice(0, 8)) {
+    const label = `${p.title || ''} ${p.destination || ''} ${p.category || ''}`;
+    if (!filterMatch(label)) continue;
+    cards.push({
+      type: 'STRANGER_PLAN',
+      id: p.id,
+      title: p.title || p.destination || 'Travel Plan',
+      subtitle: `Travel Plan • ${p.destination || ''} • ${p.membersCount || 1} joined`,
+      meta: p.date || p.category || '',
+      route: '/stranger-mode',
+      actionLabel: 'Explore Plan',
+    });
+    if (cards.length >= 5) break;
+  }
+
+  for (const m of (Array.isArray(meetups) ? meetups : []).slice(0, 5)) {
+    const label = `${m.title || ''} ${m.location || m.locationName || ''}`;
+    if (!filterMatch(label)) continue;
+    cards.push({
+      type: 'STRANGER_MEETUP',
+      id: m.id,
+      title: m.title || 'Community Meetup',
+      subtitle: `Meetup • ${m.location || m.locationName || 'Nearby'}`,
+      meta: m.date || m.meetupAt || '',
+      route: '/stranger-mode',
+      actionLabel: 'View Meetup',
+    });
+    if (cards.length >= 6) break;
+  }
+
+  return cards;
+}
+
+function localizedSmallTalk(intent, lang) {
+  if (intent === 'HOW_ARE_YOU') {
+    switch (lang) {
+      case 'te':
+        return 'నేను చాలా బాగున్నాను! 😊 మీకు ఈరోజు రైడ్, పార్కింగ్, స్ట్రేంజర్ ట్రిప్ లేదా ట్రిప్ ప్లానింగ్‌లో ఎలా సహాయం చేయగలను?';
+      case 'te-en':
+        return 'Nenu super ga unnanu! 😊 Meeku eeroju ride, parking, stranger trip leda trip planning lo ela help cheyali?';
+      case 'hi':
+        return 'मैं बिल्कुल ठीक हूँ! 😊 आज मैं आपकी राइड, पार्किंग, स्ट्रेंजर ट्रिप या ट्रिप प्लानिंग में कैसे मदद करूँ?';
+      case 'hi-en':
+        return 'Main bilkul badhiya hoon! 😊 Aaj aapki ride, parking, stranger trip ya trip planning me kaise help karoon?';
+      default:
+        return "I'm doing great, thanks for asking! 😊 How can I help you today — find a ride, book parking, explore Stranger Mode, or plan a trip?";
+    }
+  }
+  if (intent === 'THANKS') {
+    switch (lang) {
+      case 'te':
+      case 'te-en':
+        return 'Welcome! Inkemi help kavalanna adagandi 😊';
+      case 'hi':
+      case 'hi-en':
+        return 'Aapka swagat hai! Aur kuch help chahiye toh zaroor poochein 😊';
+      default:
+        return "You're welcome! Let me know whenever you need a quick ride, parking, or trip shortcut 😊";
+    }
+  }
+  switch (lang) {
+    case 'te':
+      return 'నమస్కారం! నేను Wala AI. రైడ్, పార్కింగ్, బుకింగ్స్ లేదా ట్రిప్ ప్లాన్ గురించి అడగండి!';
+    case 'te-en':
+      return 'Hello! Nenu Wala AI. Ride, parking, stranger trips, leda trip plan gurinchi adagandi!';
+    case 'hi':
+      return 'नमस्ते! मैं Wala AI हूँ। राइड, पार्किंग, बुकिंग या ट्रिप प्लान के लिए पूछें!';
+    case 'hi-en':
+      return 'Hello! Main Wala AI hoon. Ride, parking, stranger trips ya trip plan ke liye poochein!';
+    default:
+      return "Hey there! 👋 I'm Wala AI. Tell me where you're heading, if you need parking, want to join a Stranger trip, or want to plan a vacation!";
+  }
 }
 
 async function executeConfirmedAction(userId, pendingAction) {
@@ -238,7 +344,7 @@ async function executeConfirmedAction(userId, pendingAction) {
       if (booking.status === 'ACCEPTED') {
         await tx.ride.update({
           where: { id: booking.rideId },
-          data: { availableSeats: { increment: booking.seatsBooked } },
+          data: { availableSeats: { increment: booking.seatsRequested } },
         });
       }
     });
@@ -289,7 +395,7 @@ function buildTripPlanReply({ destination, days, people, budget }) {
   };
 }
 
-export const handleChat = async (userId, { sessionId, message, lat, lng, confirmAction }) => {
+export const handleChat = async (userId, { sessionId, message, lat, lng, preferredLanguage, confirmAction }) => {
   checkRateLimit(userId);
 
   const session = await getOrCreateSession(userId, sessionId);
@@ -342,11 +448,12 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, confirm
   }
 
   const nlu = analyzeMessage(message, prevCtx);
+  const effectiveLang = preferredLanguage || prevCtx.language || nlu.language || 'en';
   const primaryIntent = nlu.intents[0];
 
   const mergedCtx = {
     ...prevCtx,
-    language: nlu.language,
+    language: effectiveLang,
     lastIntent: primaryIntent,
     origin: nlu.entities.origin ?? prevCtx.origin ?? null,
     destination: nlu.entities.destination ?? prevCtx.destination ?? null,
@@ -439,6 +546,43 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, confirm
       { label: 'Offer a Ride', route: '/offer-ride', primary: true },
       { label: 'Open Profile', route: '/profile' },
     ];
+  } else if (primaryIntent === 'HOW_ARE_YOU' || primaryIntent === 'GREETING' || primaryIntent === 'THANKS') {
+    reply = localizedSmallTalk(primaryIntent, effectiveLang);
+    actions = [
+      { label: 'Search Rides', route: '/search', primary: true },
+      { label: 'Vehicle Parking', route: '/parking' },
+      { label: 'Stranger Mode', route: '/stranger-mode' },
+    ];
+    suggestions = [
+      'Find a ride',
+      'Book nearby parking',
+      'Show stranger trips',
+      'Plan a 3-day Manali trip',
+    ];
+  } else if (primaryIntent === 'POST_STRANGER_HELP') {
+    reply =
+      'You can host a **Stranger Trip** or **Meetup** in seconds:\n\n' +
+      '1. Tap **Post Stranger Trip** or **Post Meetup** below.\n' +
+      '2. Add your destination, date, seats & vibe.\n' +
+      '3. Review join requests & chat in the group trip room!';
+    actions = [
+      { label: 'Post Stranger Trip', route: '/post-stranger-trip', primary: true },
+      { label: 'Post Meetup', route: '/post-stranger-meetup' },
+      { label: 'Open Stranger Mode', route: '/stranger-mode' },
+    ];
+    suggestions = ['Show stranger trips', 'Explore stranger reels'];
+  } else if (primaryIntent === 'STRANGER_DISCOVER') {
+    cards = await toolSearchStranger({ query: nlu.entities.destination || '', userId });
+    reply =
+      cards.length > 0
+        ? `Found **${cards.length}** live Stranger Mode trip(s), plan(s) & meetup(s)${nlu.entities.destination ? ` for **${nlu.entities.destination}**` : ''}:`
+        : 'No matching Stranger Mode trips or meetups found right now. Open **Stranger Mode** to browse all plans or post your own!';
+    actions = [
+      { label: 'Open Stranger Mode', route: '/stranger-mode', primary: true },
+      { label: 'Post Stranger Trip', route: '/post-stranger-trip' },
+      { label: 'Stranger Reels', route: '/stranger-reels' },
+    ];
+    suggestions = ['Post a stranger trip', 'Plan a trip', 'Find a ride'];
   } else if (primaryIntent === 'PLAN_TRIP') {
     const plan = buildTripPlanReply({
       destination: mergedCtx.destination,
@@ -446,6 +590,13 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, confirm
       people: mergedCtx.people,
       budget: mergedCtx.budget,
     });
+    if (mergedCtx.destination) {
+      const [rides, strangerCards] = await Promise.all([
+        toolSearchRides({ destination: mergedCtx.destination, seats: mergedCtx.people || 1 }),
+        toolSearchStranger({ query: mergedCtx.destination, userId }),
+      ]);
+      cards = [...rides.slice(0, 2), ...strangerCards.slice(0, 2)];
+    }
     reply = plan.reply;
     actions = plan.actions;
     suggestions = plan.suggestions;
@@ -473,7 +624,12 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, confirm
   } else if (primaryIntent === 'PREPARE_BOOK_RIDE' && prevCtx.selectedRideId) {
     const ride = await prisma.ride.findUnique({
       where: { id: prevCtx.selectedRideId },
-      select: { id: true, startLocationName: true, endLocationName: true, pricePerSeat: true },
+      select: {
+        id: true,
+        startLocationName: true,
+        endLocationName: true,
+        pricing: { select: { costPerSeat: true } },
+      },
     });
     if (ride) {
       pendingAction = {
@@ -481,7 +637,7 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, confirm
         rideId: ride.id,
         seats: mergedCtx.people || 1,
         title: `${ride.startLocationName} → ${ride.endLocationName}`,
-        pricePerSeat: Number(ride.pricePerSeat),
+        pricePerSeat: Number(ride.pricing?.costPerSeat ?? 0),
       };
       requiresConfirmation = true;
       reply = `Ready to request **${pendingAction.seats} seat(s)** on **${pendingAction.title}** (₹${pendingAction.pricePerSeat}/seat). Confirm?`;
@@ -524,7 +680,7 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, confirm
 
   const finalReply = await synthesizeWithGemini({
     userMessage: message,
-    language: nlu.language,
+    language: effectiveLang,
     toolSummary: { intent: primaryIntent, cardsCount: cards.length, requiresConfirmation },
     fallbackReply: reply,
   });
@@ -542,7 +698,7 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, confirm
       userId,
       role: 'ASSISTANT',
       content: finalReply,
-      language: nlu.language,
+      language: effectiveLang,
       intent: primaryIntent,
       cardsJson: cards,
       actionsJson: actions,
@@ -553,7 +709,7 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, confirm
     sessionId: session.id,
     messageId: savedAssistant.id,
     reply: finalReply,
-    language: nlu.language,
+    language: effectiveLang,
     intent: primaryIntent,
     cards,
     actions,

@@ -1,6 +1,7 @@
 /**
  * Multilingual NLU & Fuzzy Normalization Engine for Wala AI.
- * Supports English, Hindi, Hinglish, Telugu, Telugu-English, shorthand, and typos.
+ * Supports English, Hindi, Hinglish, Telugu, Telugu-English, shorthand,
+ * and automatic Levenshtein typo correction.
  */
 
 const TYPO_MAP = {
@@ -26,6 +27,14 @@ const TYPO_MAP = {
   cncl: 'cancel',
   cancle: 'cancel',
   stat: 'status',
+  tq: 'thanks',
+  thnx: 'thanks',
+  thx: 'thanks',
+  tx: 'thanks',
+  u: 'you',
+  r: 'are',
+  hw: 'how',
+  wsup: 'whats up',
   chupinchu: 'show',
   chupinchandi: 'show',
   dikhao: 'show',
@@ -72,22 +81,71 @@ const TYPO_MAP = {
   gadi: 'car',
 };
 
+// Domain dictionary for automatic Levenshtein typo correction
+const FUZZY_VOCAB = [
+  'ride', 'rides', 'carpool', 'bikepool', 'parking', 'book', 'booking', 'bookings',
+  'cancel', 'stranger', 'strangers', 'meetup', 'meetups', 'plan', 'itinerary',
+  'trip', 'trips', 'vacation', 'travel', 'weekend', 'friends', 'cheap', 'budget',
+  'offer', 'publish', 'tomorrow', 'today', 'support', 'safety', 'profile',
+  'manali', 'hyderabad', 'hitech', 'gachibowli', 'madhapur', 'kondapur',
+  'goa', 'ooty', 'araku', 'bangalore', 'kerala', 'coorg', 'munnar',
+  'bike', 'car', 'other', 'reel', 'reels', 'hello', 'thanks',
+];
+
+function levenshtein(a, b) {
+  const m = a.length;
+  const n = b.length;
+  if (Math.abs(m - n) > 2) return 99;
+  const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = 0; i <= m; i++) dp[i][0] = i;
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(
+        dp[i - 1][j] + 1,
+        dp[i][j - 1] + 1,
+        dp[i - 1][j - 1] + cost
+      );
+    }
+  }
+  return dp[m][n];
+}
+
+function fuzzyCorrectWord(word) {
+  if (TYPO_MAP[word]) return TYPO_MAP[word];
+  if (word.length < 4 || /^\d+$/.test(word)) return word;
+  if (FUZZY_VOCAB.includes(word)) return word;
+
+  let best = word;
+  let bestDist = word.length >= 6 ? 2 : 1;
+  for (const candidate of FUZZY_VOCAB) {
+    const d = levenshtein(word, candidate);
+    if (d <= bestDist) {
+      bestDist = d;
+      best = candidate;
+      if (d === 1) break;
+    }
+  }
+  return best;
+}
+
 const TELUGU_HINTS = [
   'naku', 'naaku', 'kavali', 'chupinchu', 'chupinchandi', 'cheyali', 'vellali',
   'naa', 'ekkada', 'entha', 'ela', 'avunu', 'vaddu', 'sare', 'bandi', 'repu',
-  'eroju', 'manam', 'poyali',
+  'eroju', 'manam', 'poyali', 'unnav', 'unaru',
 ];
 
 const HINDI_HINTS = [
   'mujhe', 'chahiye', 'chaiye', 'dikhao', 'batao', 'karo', 'karna', 'jana',
   'mera', 'meri', 'mere', 'kahan', 'kaha', 'kaise', 'kitna', 'haan', 'nahi',
-  'kal', 'aaj', 'gaadi', 'sasta', 'paas',
+  'kal', 'aaj', 'gaadi', 'sasta', 'paas', 'hal', 'ho',
 ];
 
 export function detectLanguage(text) {
   const raw = String(text || '');
-  if (/[\u0C00-\u0C7F]/.test(raw)) return 'te'; // Telugu script
-  if (/[\u0900-\u097F]/.test(raw)) return 'hi'; // Devanagari script
+  if (/[\u0C00-\u0C7F]/.test(raw)) return 'te';
+  if (/[\u0900-\u097F]/.test(raw)) return 'hi';
 
   const tokens = raw.toLowerCase().split(/\s+/);
   let teScore = 0;
@@ -110,19 +168,19 @@ export function normalizeText(text) {
 
   return cleaned
     .split(' ')
-    .map((w) => TYPO_MAP[w] || w)
+    .map((w) => fuzzyCorrectWord(w))
     .join(' ');
 }
 
 function parseBudget(norm) {
-  const match = norm.match(/(?:under|below|max|budget|rs|₹)?\s*(\d+(?:\.\d+)?)\s*(k)?\b/);
-  if (!match) return null;
-  // Avoid confusing "3 days" or "4 seats" with budget unless ₹/k/under/budget is present
-  const full = norm;
-  const hasMoneyCue = /(?:under|below|max|budget|rs|₹|\d+k\b)/.test(full);
-  if (!hasMoneyCue) return null;
-  let val = Number(match[1]);
-  if (match[2] === 'k') val *= 1000;
+  const kMatch = norm.match(/\b(\d+(?:\.\d+)?)\s*k\b/);
+  if (kMatch) {
+    const val = Number(kMatch[1]) * 1000;
+    return Number.isFinite(val) && val > 0 ? val : null;
+  }
+  const cueMatch = norm.match(/(?:under|below|max|budget|rs|₹)\s*(\d+(?:\.\d+)?)\b/);
+  if (!cueMatch) return null;
+  const val = Number(cueMatch[1]);
   return Number.isFinite(val) && val > 0 ? val : null;
 }
 
@@ -133,11 +191,17 @@ function parseDays(norm) {
 
 function parsePeople(norm) {
   const frnds = norm.match(/(\d+)\s*(?:friend|friends)\b/);
-  if (frnds) return Math.min(10, parseInt(frnds[1], 10) + 1); // user + N friends
+  if (frnds) return Math.min(10, parseInt(frnds[1], 10) + 1);
   const ppl = norm.match(/(\d+)\s*(?:people|person|persons|guest|guests|seat|seats|members|pax)\b/);
   if (ppl) return Math.min(10, Math.max(1, parseInt(ppl[1], 10)));
   return null;
 }
+
+const KNOWN_DESTINATIONS = [
+  'manali', 'goa', 'ooty', 'araku', 'bangalore', 'kerala', 'coorg', 'munnar',
+  'hyderabad', 'hitech city', 'gachibowli', 'madhapur', 'kondapur', 'ladakh',
+  'pondicherry', 'rishikesh', 'jaipur', 'udaipur', 'vizag', 'tirupati',
+];
 
 function parseFromTo(rawNorm) {
   const fromTo = rawNorm.match(/\bfrom\s+([a-z0-9\s]{2,35}?)\s+to\s+([a-z0-9\s]{2,35}?)(?:\s+(?:today|tomorrow|next|under|for|by|on|in|with|\d)|$)/);
@@ -147,8 +211,13 @@ function parseFromTo(rawNorm) {
   const toOnly = rawNorm.match(/\b(?:to|for|near|in|at|go)\s+([a-z0-9\s]{2,35}?)(?:\s+(?:today|tomorrow|next|under|with|by|cheapest|cheap|for\s+\d|\d+\s*(?:day|seat|hour|hr))|$)/);
   if (toOnly) {
     const candidate = toOnly[1].trim();
-    if (!['me', 'my', 'do', 'go', 'book', 'find', 'show', 'ride', 'parking'].includes(candidate)) {
+    if (!['me', 'my', 'do', 'go', 'book', 'find', 'show', 'ride', 'parking', 'stranger', 'strangers'].includes(candidate)) {
       return { origin: null, destination: candidate };
+    }
+  }
+  for (const dest of KNOWN_DESTINATIONS) {
+    if (rawNorm.includes(dest)) {
+      return { origin: null, destination: dest.replace(/\b\w/g, (c) => c.toUpperCase()) };
     }
   }
   return { origin: null, destination: null };
@@ -161,15 +230,23 @@ export function analyzeMessage(message, prevContext = {}) {
   const isAffirmative = /^(yes|yeah|yep|confirm|ok|okay|sure|proceed|do it|book it|go ahead)\b/.test(norm);
   const isNegative = /^(no|nope|cancel|stop|dont|don't|abort)\b/.test(norm) && norm.split(' ').length <= 3;
 
+  const isHowAreYou = /\b(how are you|how r u|how are u|kaise ho|kya hal|ela unnav|ela unnaru|bagunnava|whats up|what up)\b/.test(norm);
+  const isGreeting = /^(hi|hello|hey|namaste|namaskaram|hola|good morning|good evening|good afternoon)\b/.test(norm) && norm.split(' ').length <= 4;
+  const isThanks = /\b(thanks|thank you|dhanyavad|shukriya)\b/.test(norm);
+
   const intents = [];
+  const hasStranger = /\b(stranger|strangers|meetup|meetups|reel|reels|group trip|solo|buddy)\b/.test(norm);
+  const hasPostStranger = hasStranger && /\b(post|create|add|host|start|organize)\b/.test(norm);
   const hasParking = /\b(parking|park|slot|garage)\b/.test(norm);
   const hasAddParking = hasParking && /\b(add|list|offer|post|create|host|rent|my space)\b/.test(norm);
   const hasCancel = /\b(cancel)\b/.test(norm);
   const hasMyBookings = /\b(my booking|my bookings|my ride|my rides|my parking|not showing|booking status|show booking|bookings)\b/.test(norm);
-  const hasPlanTrip = /\b(plan|itinerary|trip|days|day|vacation|holiday|visit)\b/.test(norm) && !/\b(ride|parking)\b/.test(norm);
+  const hasPlanTrip =
+    (/\b(plan|itinerary|trip|days|day|vacation|holiday|visit)\b/.test(norm) && !/\b(ride|parking|stranger|strangers)\b/.test(norm)) ||
+    (KNOWN_DESTINATIONS.some((d) => norm.includes(d)) && /\b(day|days|friends|budget|under|trip|plan)\b/.test(norm));
   const hasOfferRide = /\b(offer ride|host ride|publish ride|add ride|post ride|become host|driver kyc)\b/.test(norm);
   const hasHowTo = /\b(how|help|explain|what is|where|support|issue|problem|sos|safety|contact)\b/.test(norm);
-  const hasRideSearch = /\b(ride|carpool|bikepool|bike|car|seat|go to|commute|travel)\b/.test(norm) && !hasParking && !hasOfferRide;
+  const hasRideSearch = /\b(ride|rides|carpool|bikepool|bike|car|seat|go to|commute|travel)\b/.test(norm) && !hasParking && !hasOfferRide && !hasStranger;
   const hasBookAction = /\b(book|reserve|request seat)\b/.test(norm);
 
   if (prevContext.pendingAction && (isAffirmative || isNegative)) {
@@ -178,6 +255,9 @@ export function analyzeMessage(message, prevContext = {}) {
     if (hasCancel && (hasMyBookings || /\bbooking\b/.test(norm) || prevContext.lastBookingId)) {
       intents.push('CANCEL_BOOKING');
     }
+    if (hasPostStranger) intents.push('POST_STRANGER_HELP');
+    else if (hasStranger) intents.push('STRANGER_DISCOVER');
+
     if (hasAddParking) intents.push('ADD_PARKING_HELP');
     else if (hasParking) intents.push('SEARCH_PARKING');
 
@@ -188,10 +268,13 @@ export function analyzeMessage(message, prevContext = {}) {
     if (hasBookAction && !hasParking && !hasRideSearch && prevContext.selectedRideId) {
       intents.push('PREPARE_BOOK_RIDE');
     }
-    if (hasHowTo && intents.length === 0) intents.push('APP_HELP');
+
     if (intents.length === 0) {
-      // Follow-up modification like "make it 5 days" or "for bike"
-      if (parseDays(norm) && prevContext.lastIntent === 'PLAN_TRIP') intents.push('PLAN_TRIP');
+      if (isHowAreYou) intents.push('HOW_ARE_YOU');
+      else if (isGreeting) intents.push('GREETING');
+      else if (isThanks) intents.push('THANKS');
+      else if (hasHowTo) intents.push('APP_HELP');
+      else if (parseDays(norm) && prevContext.lastIntent === 'PLAN_TRIP') intents.push('PLAN_TRIP');
       else if (/\b(bike|car)\b/.test(norm) && prevContext.lastIntent === 'SEARCH_RIDES') intents.push('SEARCH_RIDES');
       else if (/\b(bike|car|other)\b/.test(norm) && prevContext.lastIntent === 'SEARCH_PARKING') intents.push('SEARCH_PARKING');
       else intents.push('GENERAL_ASSIST');
