@@ -155,8 +155,9 @@ const handleSendResults = (results, tokens, userId, label) => {
   results.forEach((res, index) => {
     if (res.status === 'fulfilled') {
       successCount++;
+      console.log(`✅ [FCM] ${label} sent to ${userId} (msgId=${res.value})`);
     } else {
-      console.warn(`⚠️ [FCM] ${label} delivery failed: ${res.reason?.message}`);
+      console.warn(`⚠️ [FCM] ${label} delivery failed (${res.reason?.code || 'unknown'}): ${res.reason?.message}`);
       if (DEAD_TOKEN_CODES.has(res.reason?.code)) {
         pruneDeadToken(userId, tokens[index]);
       }
@@ -405,20 +406,27 @@ export const sendRideNotificationPush = async ({
   }
   stringifiedData.click_action = 'FLUTTER_NOTIFICATION_CLICK';
 
-  const isChatMessage = data.type === 'CHAT_MESSAGE' || Boolean(data.conversationId);
-  // Use the guaranteed startup/manifest high-importance channel so Android OS
-  // never drops killed-state notifications if a chat-specific channel wasn't created yet.
-  const targetChannelId = 'high_importance_channel_v4';
+  const customChannelId = (process.env.FCM_ANDROID_CHANNEL_ID || '').trim();
 
   const results = await Promise.allSettled(
     tokens.map((token) => {
       const message = {
         token,
+        notification: {
+          title: String(title),
+          body: String(body),
+        },
         data: stringifiedData,
         android: {
           priority: 'high',
           ttl: 24 * 60 * 60 * 1000, // 24 hours (ttl in Firebase Admin SDK is in milliseconds)
-          directBootOk: true,
+          notification: {
+            ...(customChannelId ? { channelId: customChannelId } : {}),
+            sound: 'default',
+            defaultSound: true,
+            defaultVibrateTimings: true,
+            visibility: 'public',
+          },
         },
         apns: {
           headers: {
@@ -437,23 +445,6 @@ export const sendRideNotificationPush = async ({
             },
           },
         },
-      };
-
-      // Include native notification block for both chat and ride/booking pushes so
-      // Android OS displays them even when the app is killed and background isolates
-      // are throttled.
-      message.notification = {
-        title: String(title),
-        body: String(body),
-      };
-      message.android.notification = {
-        channelId: targetChannelId,
-        sound: 'default',
-        priority: 'max',
-        defaultSound: true,
-        defaultVibrateTimings: true,
-        clickAction: 'FLUTTER_NOTIFICATION_CLICK',
-        visibility: 'public',
       };
 
       return getMessaging(firebaseApp).send(message);
