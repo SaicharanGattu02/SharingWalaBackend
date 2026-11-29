@@ -1545,26 +1545,25 @@ export const requestSeatOnRide = async (
       }
     }
 
-    // 3. Dispatch rich in-app notification & push alert to Passenger
-    try {
-      const isAutoAccepted = booking.status === 'ACCEPTED';
-      await createNotification({
-        userId: passengerUserId,
-        type: isAutoAccepted ? 'BOOKING_ACCEPTED' : 'BOOKING_REQUEST',
-        title: isAutoAccepted ? 'Booking Confirmed! 🎉' : 'Seat Request Sent 🚗',
-        message: isAutoAccepted
-          ? `Your seat on the trip to ${ride.endLocationName} is confirmed!`
-          : `Your request for ${seats} seat(s) on the trip to ${ride.endLocationName} has been sent to the host.`,
-        data: {
-          rideId,
-          bookingId: booking.id,
-          seats: String(seats),
-          route: isAutoAccepted ? '/active-ride' : '/my-rides',
-        },
-        sendPush: true,
-      });
-    } catch (notifErr) {
-      console.warn('⚠️ Passenger notification failed:', notifErr.message);
+    // 3. Only notify Passenger immediately if auto-accepted (otherwise Rider-only gets the request notification)
+    if (booking.status === 'ACCEPTED') {
+      try {
+        await createNotification({
+          userId: passengerUserId,
+          type: 'BOOKING_ACCEPTED',
+          title: 'Booking Confirmed! 🎉',
+          message: `Your seat on the trip to ${ride.endLocationName} is confirmed!`,
+          data: {
+            rideId,
+            bookingId: booking.id,
+            seats: String(seats),
+            route: '/active-ride',
+          },
+          sendPush: true,
+        });
+      } catch (notifErr) {
+        console.warn('⚠️ Passenger notification failed:', notifErr.message);
+      }
     }
 
     return {

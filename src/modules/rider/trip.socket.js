@@ -315,38 +315,6 @@ export const registerTripSocketHandlers = (io, socket) => {
           allPassengersDroppedOff = remainingPassengersCount === 0;
         }
 
-        // Send push & in-app notification only on genuine state transition (prevents REST+Socket duplicates)
-        if (targetPassengerId) {
-          if (isPickedUp && !alreadyOnboard) {
-            createNotification({
-              userId: targetPassengerId,
-              type: 'BOOKING_ACCEPTED',
-              title: 'Onboard! 🚗',
-              message: 'You have been picked up. Enjoy your ride!',
-              data: {
-                rideId: tripId,
-                bookingId,
-                route: '/active-ride',
-              },
-              sendPush: true,
-            }).catch((e) => console.warn('Failed to notify passenger of onboard:', e.message));
-          } else if (isDroppedOff && !alreadyCompleted) {
-            createNotification({
-              userId: targetPassengerId,
-              type: 'RATING_REQUEST',
-              title: "You've Arrived! 🏁",
-              message: 'You have reached your destination. Please rate your captain!',
-              data: {
-                rideId: tripId,
-                bookingId,
-                route: '/active-ride',
-                shouldNavigateToRating: 'true',
-              },
-              sendPush: true,
-            }).catch((e) => console.warn('Failed to notify passenger of drop-off:', e.message));
-          }
-        }
-
         const payload = {
           tripId,
           rideId: tripId,

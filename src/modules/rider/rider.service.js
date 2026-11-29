@@ -1354,19 +1354,6 @@ export const respondToPassengerRequest = async (userId, bookingId, actionOrStatu
 
       const targetPassengerId = booking.passenger?.id || booking.passengerId;
       if (targetPassengerId && !alreadyOnboard) {
-        createNotification({
-          userId: targetPassengerId,
-          type: 'BOOKING_ACCEPTED',
-          title: 'Onboard! 🚗',
-          message: 'You have been picked up. Enjoy your ride!',
-          data: {
-            rideId: booking.rideId,
-            bookingId: updated.id,
-            route: '/active-ride',
-          },
-          sendPush: true,
-        }).catch((e) => console.warn('Failed to notify passenger of onboard:', e.message));
-
         try {
           const io = getIO();
           if (io) {
@@ -1430,20 +1417,6 @@ export const respondToPassengerRequest = async (userId, bookingId, actionOrStatu
 
       const targetPassengerId = booking.passenger?.id || booking.passengerId;
       if (targetPassengerId && !alreadyCompleted) {
-        createNotification({
-          userId: targetPassengerId,
-          type: 'RATING_REQUEST',
-          title: "You've Arrived! 🏁",
-          message: 'You have reached your destination. Please rate your captain!',
-          data: {
-            rideId: booking.rideId,
-            bookingId: updated.id,
-            route: '/active-ride',
-            shouldNavigateToRating: 'true',
-          },
-          sendPush: true,
-        }).catch((e) => console.warn('Failed to notify passenger of drop-off:', e.message));
-
         try {
           const io = getIO();
           if (io) {
@@ -2056,23 +2029,10 @@ export const completeTrip = async (userId, rideId, options = {}) => {
     }
   } catch (_) {}
 
-  // Notify all passengers that trip is completed and prompt rating
+  // Emit trip completion socket events to passengers (without push/in-app notification)
   if (completedRide.bookings && completedRide.bookings.length > 0) {
     for (const b of completedRide.bookings) {
       if (b.passengerId) {
-        createNotification({
-          userId: b.passengerId,
-          type: 'RATING_REQUEST',
-          title: 'Trip Completed! 🎉',
-          message: `Your trip to ${completedRide.endLocationName} is complete. Please rate your captain!`,
-          data: {
-            rideId: completedRide.id,
-            bookingId: b.id,
-            route: '/active-ride',
-          },
-          sendPush: true,
-        }).catch((e) => console.warn('Failed to notify passenger of trip completion:', e.message));
-
         try {
           const io = getIO();
           if (io) {

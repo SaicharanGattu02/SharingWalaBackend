@@ -973,6 +973,28 @@ export const startStrangerTrip = (userId, tripId) => {
   if (!trip) return null;
   trip.status = 'IN_PROGRESS';
   saveStore();
+
+  // Notify confirmed passengers when the trip starts
+  if (Array.isArray(trip.passengers) && trip.passengers.length > 0) {
+    for (const p of trip.passengers) {
+      const pId = p.passengerId || p.userId || p.id;
+      if (pId && !String(pId).startsWith('mock_')) {
+        createNotification({
+          userId: pId,
+          type: 'RIDE_REMINDER',
+          title: 'Trip Started! 🚗',
+          message: `Your captain has started the trip to ${trip.destination || trip.endLocationName || 'your destination'}. Be ready at your pickup point!`,
+          data: {
+            tripId: trip.id,
+            rideId: trip.id,
+            bookingId: p.bookingId || p.id,
+            route: '/active-ride',
+          },
+          sendPush: true,
+        }).catch((e) => console.warn('Failed to notify passenger of stranger trip start:', e.message));
+      }
+    }
+  }
   const originName = trip.origin.includes(',') ? trip.origin.split(',')[0].trim() : trip.origin;
   const destName = trip.destination.includes(',') ? trip.destination.split(',')[0].trim() : trip.destination;
   const totalSeats = Number(trip.totalSeats || 1);
@@ -1033,25 +1055,11 @@ export const completeStrangerTrip = (userId, tripId) => {
     }
   } catch (_) {}
 
-  // Dispatch completion push and notification to all passengers
+  // Emit trip completion socket events to passengers (without push/in-app notification)
   if (trip.passengers && trip.passengers.length > 0) {
     for (const p of trip.passengers) {
       const pId = p.passengerId || p.userId || p.id;
       if (pId && !pId.startsWith('mock_')) {
-        createNotification({
-          userId: pId,
-          type: 'RATING_REQUEST',
-          title: 'Trip Completed! 🎉',
-          message: `Your trip to ${trip.destination || trip.endLocationName || 'destination'} is complete. Please rate your captain!`,
-          data: {
-            tripId: trip.id,
-            rideId: trip.id,
-            bookingId: p.bookingId || p.id,
-            route: '/active-ride',
-          },
-          sendPush: true,
-        }).catch((e) => console.warn('Failed to dispatch stranger trip complete notification:', e.message));
-
         try {
           const io = getIO();
           if (io) {
@@ -1455,22 +1463,6 @@ export const joinStrangerTrip = async (userId, tripId, body = {}) => {
       });
     } catch (_) {}
   }
-
-  // Real-time Push & In-App Notification alert to joining passenger
-  createNotification({
-    userId,
-    type: 'TRIP_JOIN_REQUEST',
-    title: 'Trip Request Sent 🎒',
-    message: `Your request for ${seatsRequested} seat(s) to ${trip.destination} has been sent to the host.`,
-    data: {
-      tripId: trip.id,
-      rideId: trip.id,
-      bookingId: requestId,
-      seats: String(seatsRequested),
-      route: '/my-rides',
-    },
-    sendPush: true,
-  }).catch((e) => console.warn('Failed to dispatch passenger join notification:', e.message));
 
   return {
     success: true,

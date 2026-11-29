@@ -436,24 +436,35 @@ export const sendRideNotificationPush = async ({
 
   const results = await Promise.allSettled(
     tokens.map((token) => {
+      // Chat messages are rendered by the app's own notification handler (with Reply /
+      // Mark as Read actions). Sending an OS `notification` block alongside `data`
+      // causes Android to show a second plain tray notification for every message.
       const message = {
         token,
-        notification: {
-          title: String(title),
-          body: String(body),
-        },
+        ...(isChatMessage
+          ? {}
+          : {
+              notification: {
+                title: String(title),
+                body: String(body),
+              },
+            }),
         data: stringifiedData,
         android: {
           priority: 'high',
           ttl: 24 * 60 * 60 * 1000, // 24 hours (ttl in Firebase Admin SDK is in milliseconds)
-          notification: {
-            ...(customChannelId ? { channelId: customChannelId } : {}),
-            ...(notifTag ? { tag: notifTag } : {}),
-            sound: 'default',
-            defaultSound: true,
-            defaultVibrateTimings: true,
-            visibility: 'public',
-          },
+          ...(isChatMessage
+            ? {}
+            : {
+                notification: {
+                  ...(customChannelId ? { channelId: customChannelId } : {}),
+                  ...(notifTag ? { tag: notifTag } : {}),
+                  sound: 'default',
+                  defaultSound: true,
+                  defaultVibrateTimings: true,
+                  visibility: 'public',
+                },
+              }),
         },
         apns: {
           headers: {
