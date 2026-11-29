@@ -407,6 +407,7 @@ export const sendRideNotificationPush = async ({
   stringifiedData.click_action = 'FLUTTER_NOTIFICATION_CLICK';
 
   const customChannelId = (process.env.FCM_ANDROID_CHANNEL_ID || '').trim();
+  const isChatMessage = data.type === 'CHAT_MESSAGE' || Boolean(data.conversationId);
 
   const results = await Promise.allSettled(
     tokens.map((token) => {
@@ -422,6 +423,7 @@ export const sendRideNotificationPush = async ({
           ttl: 24 * 60 * 60 * 1000, // 24 hours (ttl in Firebase Admin SDK is in milliseconds)
           notification: {
             ...(customChannelId ? { channelId: customChannelId } : {}),
+            ...(isChatMessage && data.conversationId ? { tag: `chat_${data.conversationId}` } : {}),
             sound: 'default',
             defaultSound: true,
             defaultVibrateTimings: true,

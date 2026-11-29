@@ -965,7 +965,11 @@ export const getUserConversations = async (userId, typeFilter = null, search = n
   return finalResults;
 };
 
-export const getConversationMessages = async (userId, conversationId, { page = 1, limit = 30 }) => {
+export const getConversationMessages = async (
+  userId,
+  conversationId,
+  { page = 1, limit = 30, before = null, beforeId = null } = {}
+) => {
   // Validate or auto-provision participant membership
   const participant = await ensureConversationRecord(conversationId, userId);
   const targetConvId = participant.targetConvId || conversationId;
@@ -977,7 +981,8 @@ export const getConversationMessages = async (userId, conversationId, { page = 1
     ? new Date(otherParticipant.lastReadAt).getTime()
     : 0;
 
-  const skip = (page - 1) * limit;
+  const safeLimit = Math.min(100, Math.max(1, Number(limit) || 30));
+  const safePage = Math.max(1, Number(page) || 1);
 
   // Search messages in target canonical conversation OR legacy conversation ID
   const searchConvIds = targetConvId === conversationId ? [targetConvId] : [targetConvId, conversationId];
@@ -992,41 +997,68 @@ export const getConversationMessages = async (userId, conversationId, { page = 1
   const visible = visibleMessagesWhere(userId, myParticipant, blockMap);
   const peerId = otherParticipant?.userId || participant.peerUserId || null;
 
-  const [messages, total] = await Promise.all([
+  // Resolve optional cursor (`before` timestamp or `beforeId` message ID) for WhatsApp-style scroll-up pagination
+  let cursorDate = null;
+  if (before) {
+    const parsed = new Date(before);
+    if (!isNaN(parsed.getTime())) {
+      cursorDate = parsed;
+    } else if (!beforeId) {
+      beforeId = before;
+    }
+  }
+  if (!cursorDate && beforeId) {
+    const refMsg = await prisma.chatMessage.findUnique({
+      where: { id: String(beforeId) },
+      select: { createdAt: true },
+    });
+    if (refMsg?.createdAt) {
+      cursorDate = refMsg.createdAt;
+    }
+  }
+
+  const baseWhere = {
+    conversationId: { in: searchConvIds },
+    isDeleted: false,
+    ...visible,
+  };
+
+  const pagedWhere = cursorDate
+    ? { ...baseWhere, createdAt: { lt: cursorDate } }
+    : baseWhere;
+
+  const skip = cursorDate ? 0 : (safePage - 1) * safeLimit;
+
+  const [messagesDesc, total] = await Promise.all([
     prisma.chatMessage.findMany({
-      where: {
-        conversationId: { in: searchConvIds },
-        isDeleted: false,
-        ...visible,
-      },
+      where: pagedWhere,
       skip,
-      take: limit,
-      orderBy: { createdAt: 'desc' },
+      take: safeLimit + 1, // fetch +1 to know accurately if older messages exist
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       include: {
         sender: {
           select: { id: true, displayName: true, avatarUrl: true },
         },
       },
     }),
-    prisma.chatMessage.count({
-      where: {
-        conversationId: { in: searchConvIds },
-        isDeleted: false,
-        ...visible,
-      },
-    }),
+    prisma.chatMessage.count({ where: baseWhere }),
   ]);
 
-  // Mark conversation as read upon fetching messages
-  await prisma.conversationParticipant.update({
-    where: {
-      conversationId_userId: { conversationId: targetConvId, userId },
-    },
-    data: { lastReadAt: new Date() },
-  }).catch(() => {});
+  const hasMore = messagesDesc.length > safeLimit;
+  const pageItemsDesc = hasMore ? messagesDesc.slice(0, safeLimit) : messagesDesc;
 
-  // Real-time socket broadcast read receipt
-  broadcastReadReceipt(userId, conversationId, targetConvId);
+  // Only mark conversation as read on initial page load (not while scrolling up into older history)
+  if (!cursorDate && safePage === 1) {
+    await prisma.conversationParticipant.update({
+      where: {
+        conversationId_userId: { conversationId: targetConvId, userId },
+      },
+      data: { lastReadAt: new Date() },
+    }).catch(() => {});
+
+    // Real-time socket broadcast read receipt
+    broadcastReadReceipt(userId, conversationId, targetConvId);
+  }
 
   // Map messages and compute accurate isRead / isDelivered / status
   const peerOnline = peerId ? isUserOnline(peerId) : false;
@@ -1034,7 +1066,7 @@ export const getConversationMessages = async (userId, conversationId, { page = 1
     ? Math.max(otherLastRead, getUserLastDeliveredMs(peerId), getUserLastSeenMs(peerId))
     : otherLastRead;
 
-  const formattedMessages = messages.reverse().map((m) => {
+  const formattedMessages = pageItemsDesc.reverse().map((m) => {
     const isMe = m.senderId === userId;
     const msgTime = new Date(m.createdAt).getTime();
 
@@ -1082,6 +1114,8 @@ export const getConversationMessages = async (userId, conversationId, { page = 1
     };
   });
 
+  const oldestMsg = formattedMessages[0] || null;
+
   return {
     conversationId: targetConvId,
     isArchived: Boolean(myParticipant?.isArchived),
@@ -1090,9 +1124,13 @@ export const getConversationMessages = async (userId, conversationId, { page = 1
     messages: formattedMessages,
     pagination: {
       total,
-      page,
-      limit,
-      totalPages: Math.ceil(total / limit),
+      page: safePage,
+      limit: safeLimit,
+      totalPages: Math.ceil(total / safeLimit),
+      hasMore,
+      nextCursor: oldestMsg ? oldestMsg.createdAt : null,
+      oldestCreatedAt: oldestMsg ? oldestMsg.createdAt : null,
+      oldestMessageId: oldestMsg ? oldestMsg.id : null,
     },
   };
 };
@@ -1202,6 +1240,8 @@ export const sendChatMessage = async (userId, conversationId, data) => {
 
     recipientIds.forEach((recipientId) => {
       io.to(`user:${recipientId}`).emit('message_notification', {
+        id: message.id,
+        messageId: message.id,
         conversationId: targetConvId,
         conversationType: participant.conversation?.type || 'DIRECT',
         senderId: userId,
@@ -1219,6 +1259,7 @@ export const sendChatMessage = async (userId, conversationId, data) => {
         title: message.sender?.displayName || 'New Message',
         message: msgPreview,
         data: {
+          messageId: message.id,
           conversationId: targetConvId,
           senderId: userId,
           senderName: message.sender?.displayName || 'User',

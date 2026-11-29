@@ -25,9 +25,16 @@ export const getMyConversations = asyncHandler(async (req, res) => {
 });
 
 export const getMessages = asyncHandler(async (req, res) => {
-  const page = parseInt(req.query.page, 10) || 1;
-  const limit = parseInt(req.query.limit, 10) || 30;
-  const result = await chatService.getConversationMessages(req.user.id, req.params.id, { page, limit });
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 30));
+  const before = req.query.before || null;
+  const beforeId = req.query.beforeId || null;
+  const result = await chatService.getConversationMessages(req.user.id, req.params.id, {
+    page,
+    limit,
+    before,
+    beforeId,
+  });
   res.status(200).json(new ApiResponse(200, result, 'Messages retrieved'));
 });
 

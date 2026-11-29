@@ -549,6 +549,8 @@ export const registerChatSocketHandlers = (io, socket) => {
               : (content?.trim() || 'New message');
 
           io.to(`user:${recipientUserId}`).emit('message_notification', {
+            id: message.id,
+            messageId: message.id,
             conversationId: targetConvId,
             conversationType: participant.conversation?.type || 'DIRECT',
             senderId: effectiveUserId,
@@ -566,6 +568,7 @@ export const registerChatSocketHandlers = (io, socket) => {
             title: socketPayload.senderName || 'New Message',
             message: msgPreview,
             data: {
+              messageId: message.id,
               conversationId: targetConvId,
               senderId: effectiveUserId,
               senderName: socketPayload.senderName,

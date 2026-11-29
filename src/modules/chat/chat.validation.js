@@ -14,8 +14,10 @@ export const createDirectChatSchema = {
 export const getMessagesQuerySchema = {
   query: z.object({
     page: z.string().transform((v) => Math.max(1, parseInt(v, 10) || 1)).optional().default('1'),
-    limit: z.string().transform((v) => Math.max(1, parseInt(v, 10) || 30)).optional().default('30'),
-  }),
+    limit: z.string().transform((v) => Math.min(100, Math.max(1, parseInt(v, 10) || 30))).optional().default('30'),
+    before: z.string().optional(),
+    beforeId: z.string().optional(),
+  }).passthrough(),
 };
 
 export const sendMessageSchema = {
