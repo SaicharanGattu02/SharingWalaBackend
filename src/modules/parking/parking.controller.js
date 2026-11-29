@@ -1,0 +1,43 @@
+import { asyncHandler } from '../../utils/asyncHandler.js';
+import { ApiResponse } from '../../utils/apiResponse.js';
+import * as parkingService from './parking.service.js';
+
+export const listNearbySlots = asyncHandler(async (req, res) => {
+  const slots = await parkingService.listNearbySlots(req.query);
+  res.status(200).json(new ApiResponse(200, slots, 'Parking slots fetched'));
+});
+
+export const getMySlots = asyncHandler(async (req, res) => {
+  const slots = await parkingService.getMySlots(req.user.id);
+  res.status(200).json(new ApiResponse(200, slots, 'My parking slots fetched'));
+});
+
+export const createSlot = asyncHandler(async (req, res) => {
+  const slot = await parkingService.createSlot(req.user.id, req.body);
+  res.status(201).json(new ApiResponse(201, slot, 'Parking slot published'));
+});
+
+export const updateSlot = asyncHandler(async (req, res) => {
+  const slot = await parkingService.updateSlot(req.user.id, req.params.id, req.body);
+  res.status(200).json(new ApiResponse(200, slot, 'Parking slot updated'));
+});
+
+export const deleteSlot = asyncHandler(async (req, res) => {
+  const result = await parkingService.deleteSlot(req.user.id, req.params.id);
+  res.status(200).json(new ApiResponse(200, result, 'Parking slot deleted'));
+});
+
+export const getMyBookings = asyncHandler(async (req, res) => {
+  const bookings = await parkingService.getMyBookings(req.user.id);
+  res.status(200).json(new ApiResponse(200, bookings, 'My parking bookings fetched'));
+});
+
+export const bookSlot = asyncHandler(async (req, res) => {
+  const booking = await parkingService.bookSlot(req.user.id, req.body);
+  res.status(201).json(new ApiResponse(201, booking, 'Parking booked successfully'));
+});
+
+export const cancelBooking = asyncHandler(async (req, res) => {
+  const booking = await parkingService.cancelBooking(req.user.id, req.params.id);
+  res.status(200).json(new ApiResponse(200, booking, 'Booking cancelled'));
+});

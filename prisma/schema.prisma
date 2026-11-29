@@ -340,6 +340,8 @@ model User {
   socialJourneys       SocialJourney[]
   bikerTripsOrganized  BikerTrip[]                @relation("BikerTripOrganizer")
   tripMemberships      TripMember[]
+  parkingSlots         ParkingSlot[]              @relation("ParkingOwnerSlots")
+  parkingBookings      ParkingBooking[]           @relation("ParkingUserBookings")
 
   @@index([status, deletedAt])
   @@index([createdAt])
@@ -1278,6 +1280,60 @@ model JourneyMatch {
   @@index([sourceType, sourceId, matchScore])
   @@index([expiresAt])
   @@map("journey_matches")
+}
+
+// ------------------------------------------------------------------------------
+// DOMAIN: VEHICLE PARKING
+// ------------------------------------------------------------------------------
+
+enum ParkingBookingStatus {
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+}
+
+model ParkingSlot {
+  id           String           @id @default(cuid())
+  ownerId      String           @map("owner_id")
+  title        String
+  address      String           @db.Text
+  latitude     Decimal          @db.Decimal(10, 7)
+  longitude    Decimal          @db.Decimal(10, 7)
+  vehicleTypes Json             @map("vehicle_types")
+  pricePerHour Decimal          @map("price_per_hour") @db.Decimal(10, 2)
+  images       Json?
+  description  String?          @db.Text
+  isAvailable  Boolean          @default(true) @map("is_available")
+  createdAt    DateTime         @default(now()) @map("created_at")
+  updatedAt    DateTime         @updatedAt @map("updated_at")
+
+  owner        User             @relation("ParkingOwnerSlots", fields: [ownerId], references: [id], onDelete: Cascade)
+  bookings     ParkingBooking[]
+
+  @@index([ownerId])
+  @@index([isAvailable, createdAt])
+  @@map("parking_slots")
+}
+
+model ParkingBooking {
+  id            String               @id @default(cuid())
+  slotId        String               @map("slot_id")
+  userId        String               @map("user_id")
+  vehicleType   String               @map("vehicle_type")
+  bookingDate   DateTime             @map("booking_date")
+  durationHours Int                  @map("duration_hours")
+  pricePerHour  Decimal              @map("price_per_hour") @db.Decimal(10, 2)
+  totalAmount   Decimal              @map("total_amount") @db.Decimal(10, 2)
+  status        ParkingBookingStatus @default(CONFIRMED)
+  createdAt     DateTime             @default(now()) @map("created_at")
+  updatedAt     DateTime             @updatedAt @map("updated_at")
+
+  slot          ParkingSlot          @relation(fields: [slotId], references: [id], onDelete: Cascade)
+  user          User                 @relation("ParkingUserBookings", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([slotId, status])
+  @@map("parking_bookings")
 }
 
 
