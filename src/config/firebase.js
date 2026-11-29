@@ -406,7 +406,9 @@ export const sendRideNotificationPush = async ({
   stringifiedData.click_action = 'FLUTTER_NOTIFICATION_CLICK';
 
   const isChatMessage = data.type === 'CHAT_MESSAGE' || Boolean(data.conversationId);
-  const targetChannelId = isChatMessage ? 'chat_messages_channel_v1' : 'high_importance_channel_v4';
+  // Use the guaranteed startup/manifest high-importance channel so Android OS
+  // never drops killed-state notifications if a chat-specific channel wasn't created yet.
+  const targetChannelId = 'high_importance_channel_v4';
 
   const results = await Promise.allSettled(
     tokens.map((token) => {
@@ -416,6 +418,7 @@ export const sendRideNotificationPush = async ({
         android: {
           priority: 'high',
           ttl: 24 * 60 * 60 * 1000, // 24 hours (ttl in Firebase Admin SDK is in milliseconds)
+          directBootOk: true,
         },
         apns: {
           headers: {
@@ -429,6 +432,8 @@ export const sendRideNotificationPush = async ({
               },
               sound: 'default',
               badge: 1,
+              mutableContent: true,
+              contentAvailable: true,
             },
           },
         },

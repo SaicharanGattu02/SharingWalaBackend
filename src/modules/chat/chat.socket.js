@@ -2,7 +2,14 @@ import jwt from 'jsonwebtoken';
 import { prisma } from '../../config/db.js';
 import { env } from '../../config/env.js';
 import { getIO } from '../../config/socket.js';
-import { ensureConversationRecord, markAsRead, resolvePeerUserId } from './chat.service.js';
+import { ensureConversationRecord, markAsRead, resolvePeerUserId, broadcastDeliveryReceiptsForUser } from './chat.service.js';
+import {
+  onlineUsers,
+  userLastSeen,
+  isUserOnline,
+  getUserLastSeen,
+  markUserDelivered,
+} from './chat.presence.js';
 import { hasBlocked, recipientsWhoBlocked, unhideConversationFor } from './chat.privacy.service.js';
 import { sendIncomingCallPush, sendCallEndedPush, registerUserFcmToken } from '../../config/firebase.js';
 import { createNotification } from '../notification/notification.service.js';
@@ -35,18 +42,7 @@ const replaySignals = (io, calleeId, callerId, signals) => {
   });
 };
 
-// In-memory active connected socket tracking per user
-const onlineUsers = new Map(); // userId -> Set<socketId>
-const userLastSeen = new Map(); // userId -> string ISO
-
-export const isUserOnline = (userId) => {
-  const set = onlineUsers.get(userId);
-  return Boolean(set && set.size > 0);
-};
-
-export const getUserLastSeen = (userId) => {
-  return userLastSeen.get(userId) || null;
-};
+export { isUserOnline, getUserLastSeen };
 
 /**
  * @param fromSocket true when the receiver's app itself is connected (socket
@@ -284,13 +280,14 @@ export const disconnectUserSockets = (userId) => {
 export const registerChatSocketHandlers = (io, socket) => {
   const userId = socket.user.id;
 
-  // Track online status
+  // Track online status & mark pending messages delivered
   if (!onlineUsers.has(userId)) {
     onlineUsers.set(userId, new Set());
   }
   const userSockets = onlineUsers.get(userId);
   const wasOffline = userSockets.size === 0;
   userSockets.add(socket.id);
+  markUserDelivered(userId);
 
   if (wasOffline) {
     io.emit('user:status', {
@@ -298,6 +295,7 @@ export const registerChatSocketHandlers = (io, socket) => {
       isOnline: true,
       lastSeen: new Date().toISOString(),
     });
+    broadcastDeliveryReceiptsForUser(userId).catch(() => {});
   }
 
   // 1. Automatically join user's private notification channel
@@ -484,21 +482,6 @@ export const registerChatSocketHandlers = (io, socket) => {
           }),
         ]);
 
-        const socketPayload = {
-          id: message.id,
-          conversationId: targetConvId,
-          aliasConversationId: conversationId !== targetConvId ? conversationId : undefined,
-          senderId: message.senderId,
-          senderName: message.sender?.displayName || socket.user?.displayName || 'User',
-          senderAvatar: message.sender?.avatarUrl || socket.user?.avatarUrl,
-          content: message.content,
-          messageType: message.messageType,
-          latitude: message.latitude,
-          longitude: message.longitude,
-          mediaUrl: message.mediaUrl,
-          createdAt: message.createdAt.toISOString(),
-        };
-
         const recipientUserIds = new Set();
         if (participant.conversation && participant.conversation.participants) {
           participant.conversation.participants.forEach((p) => {
@@ -515,6 +498,32 @@ export const registerChatSocketHandlers = (io, socket) => {
         // A deleted chat comes back when a new message arrives.
         await unhideConversationFor(targetConvId, [effectiveUserId, ...recipientUserIds]);
 
+        let anyRecipientOnline = false;
+        recipientUserIds.forEach((recipientId) => {
+          if (isUserOnline(recipientId)) {
+            anyRecipientOnline = true;
+            markUserDelivered(recipientId);
+          }
+        });
+
+        const socketPayload = {
+          id: message.id,
+          conversationId: targetConvId,
+          aliasConversationId: conversationId !== targetConvId ? conversationId : undefined,
+          senderId: message.senderId,
+          senderName: message.sender?.displayName || socket.user?.displayName || 'User',
+          senderAvatar: message.sender?.avatarUrl || socket.user?.avatarUrl,
+          content: message.content,
+          messageType: message.messageType,
+          latitude: message.latitude,
+          longitude: message.longitude,
+          mediaUrl: message.mediaUrl,
+          isRead: false,
+          isDelivered: anyRecipientOnline,
+          status: anyRecipientOnline ? 'DELIVERED' : 'SENT',
+          createdAt: message.createdAt.toISOString(),
+        };
+
         // Real-time broadcast to clients inside the conversation room
         const roomEmit = (room) => {
           let target = io.to(room);
@@ -527,11 +536,18 @@ export const registerChatSocketHandlers = (io, socket) => {
         if (conversationId !== targetConvId) roomEmit(`conv:${conversationId}`);
 
         // Notification badge alert to participants outside the room
-
         recipientUserIds.forEach((recipientUserId) => {
           if (!recipientUserId || recipientUserId === effectiveUserId) return;
 
-          const msgPreview = messageType === 'LOCATION_SHARE' ? '📍 Shared a location pin' : content;
+          const msgPreview =
+            safeMessageType === 'LOCATION_SHARE'
+              ? '📍 Shared a location pin'
+              : safeMessageType === 'IMAGE'
+              ? (content?.trim() ? `📷 ${content.trim()}` : '📷 Sent a photo')
+              : safeMessageType === 'MISSED_CALL'
+              ? '📞 Missed call'
+              : (content?.trim() || 'New message');
+
           io.to(`user:${recipientUserId}`).emit('message_notification', {
             conversationId: targetConvId,
             conversationType: participant.conversation?.type || 'DIRECT',
@@ -543,12 +559,11 @@ export const registerChatSocketHandlers = (io, socket) => {
           });
           io.to(`user:${recipientUserId}`).emit('new_message', socketPayload);
 
-          // WhatsApp-style instant push notification
-          // Flutter client handles in-app active conversation suppression automatically
+          // WhatsApp-style instant push notification (works in background & killed state)
           createNotification({
             userId: recipientUserId,
             type: 'CHAT_MESSAGE',
-            title: socketPayload.senderName,
+            title: socketPayload.senderName || 'New Message',
             message: msgPreview,
             data: {
               conversationId: targetConvId,
@@ -599,6 +614,14 @@ export const registerChatSocketHandlers = (io, socket) => {
   socket.on('messages_read_receipt', handleReadReceipt);
   socket.on('message_read', handleReadReceipt);
   socket.on('mark_as_read', handleReadReceipt);
+
+  const handleDeliveryReceipt = async () => {
+    markUserDelivered(userId);
+    broadcastDeliveryReceiptsForUser(userId).catch(() => {});
+  };
+  socket.on('delivery_receipt', handleDeliveryReceipt);
+  socket.on('message_delivered', handleDeliveryReceipt);
+  socket.on('messages_delivered', handleDeliveryReceipt);
 
   // 6. Community event broadcast
   socket.on('community_event', ({ communityId, eventType, data }) => {

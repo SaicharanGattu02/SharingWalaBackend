@@ -12,6 +12,12 @@ import {
   unhideConversationFor,
   visibleMessagesWhere,
 } from './chat.privacy.service.js';
+import {
+  isUserOnline,
+  getUserLastDeliveredMs,
+  getUserLastSeenMs,
+  markUserDelivered,
+} from './chat.presence.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -62,6 +68,47 @@ export async function broadcastReadReceipt(userId, conversationId, targetConvId)
           io.to(`user:${p.userId}`).emit('message:read', payload);
         }
       });
+    }
+  } catch (_) {}
+}
+
+/**
+ * Broadcasts real-time delivery receipts when an offline user reconnects or fetches chats
+ */
+export async function broadcastDeliveryReceiptsForUser(userId) {
+  if (!userId) return;
+  try {
+    const io = getIO();
+    const participations = await prisma.conversationParticipant.findMany({
+      where: { userId },
+      select: {
+        conversationId: true,
+        conversation: {
+          select: {
+            participants: { select: { userId: true } },
+          },
+        },
+      },
+    });
+
+    const deliveredAt = new Date().toISOString();
+    for (const part of participations) {
+      const payload = {
+        conversationId: part.conversationId,
+        deliveredToUserId: userId,
+        deliveredAt,
+      };
+      io.to(`conv:${part.conversationId}`).emit('messages_delivered', payload);
+      io.to(`conv:${part.conversationId}`).emit('message_delivered', payload);
+      io.to(`conv:${part.conversationId}`).emit('delivery_receipt', payload);
+
+      for (const peer of part.conversation?.participants || []) {
+        if (peer.userId && peer.userId !== userId) {
+          io.to(`user:${peer.userId}`).emit('messages_delivered', payload);
+          io.to(`user:${peer.userId}`).emit('message_delivered', payload);
+          io.to(`user:${peer.userId}`).emit('delivery_receipt', payload);
+        }
+      }
     }
   } catch (_) {}
 }
@@ -981,24 +1028,37 @@ export const getConversationMessages = async (userId, conversationId, { page = 1
   // Real-time socket broadcast read receipt
   broadcastReadReceipt(userId, conversationId, targetConvId);
 
-  // Map messages and compute accurate isRead / status
+  // Map messages and compute accurate isRead / isDelivered / status
+  const peerOnline = peerId ? isUserOnline(peerId) : false;
+  const peerDeliveredMs = peerId
+    ? Math.max(otherLastRead, getUserLastDeliveredMs(peerId), getUserLastSeenMs(peerId))
+    : otherLastRead;
+
   const formattedMessages = messages.reverse().map((m) => {
     const isMe = m.senderId === userId;
     const msgTime = new Date(m.createdAt).getTime();
 
     let isRead = false;
+    let isDelivered = false;
     let status = 'SENT';
 
     if (isMe) {
       if (otherLastRead >= msgTime) {
         isRead = true;
+        isDelivered = true;
         status = 'READ';
+      } else if (peerOnline || peerDeliveredMs >= msgTime) {
+        isRead = false;
+        isDelivered = true;
+        status = 'DELIVERED';
       } else {
         isRead = false;
-        status = 'DELIVERED';
+        isDelivered = false;
+        status = 'SENT';
       }
     } else {
       isRead = true;
+      isDelivered = true;
       status = 'READ';
     }
 
@@ -1015,6 +1075,7 @@ export const getConversationMessages = async (userId, conversationId, { page = 1
       mediaUrl: m.mediaUrl,
       isMe,
       isRead,
+      isDelivered,
       status, // 'READ' | 'DELIVERED' | 'SENT'
       createdAt: m.createdAt.toISOString(),
       sender: m.sender,
@@ -1080,23 +1141,6 @@ export const sendChatMessage = async (userId, conversationId, data) => {
   // Broadcast via Socket.io if active
   try {
     const io = getIO();
-    const payload = {
-      id: message.id,
-      conversationId: targetConvId,
-      aliasConversationId: conversationId !== targetConvId ? conversationId : undefined,
-      senderId: message.senderId,
-      senderName: message.sender?.displayName || 'User',
-      senderAvatar: message.sender?.avatarUrl,
-      content: message.content,
-      messageType: message.messageType,
-      latitude: message.latitude,
-      longitude: message.longitude,
-      mediaUrl: message.mediaUrl,
-      isRead: false,
-      status: 'SENT',
-      createdAt: message.createdAt.toISOString(),
-    };
-
     const recipientIds = new Set();
     if (participant.conversation && participant.conversation.participants) {
       participant.conversation.participants.forEach((p) => {
@@ -1112,6 +1156,32 @@ export const sendChatMessage = async (userId, conversationId, data) => {
     silent.forEach((id) => recipientIds.delete(id));
     await unhideConversationFor(targetConvId, [userId, ...recipientIds]);
 
+    let anyRecipientOnline = false;
+    recipientIds.forEach((recipientId) => {
+      if (isUserOnline(recipientId)) {
+        anyRecipientOnline = true;
+        markUserDelivered(recipientId);
+      }
+    });
+
+    const payload = {
+      id: message.id,
+      conversationId: targetConvId,
+      aliasConversationId: conversationId !== targetConvId ? conversationId : undefined,
+      senderId: message.senderId,
+      senderName: message.sender?.displayName || 'User',
+      senderAvatar: message.sender?.avatarUrl,
+      content: message.content,
+      messageType: message.messageType,
+      latitude: message.latitude,
+      longitude: message.longitude,
+      mediaUrl: message.mediaUrl,
+      isRead: false,
+      isDelivered: anyRecipientOnline,
+      status: anyRecipientOnline ? 'DELIVERED' : 'SENT',
+      createdAt: message.createdAt.toISOString(),
+    };
+
     const roomEmit = (room) => {
       let target = io.to(room);
       silent.forEach((id) => {
@@ -1124,7 +1194,11 @@ export const sendChatMessage = async (userId, conversationId, data) => {
 
     const msgPreview = message.messageType === 'LOCATION_SHARE'
       ? '📍 Shared a location'
-      : (message.messageType === 'MISSED_CALL' ? '📞 Missed call' : message.content);
+      : message.messageType === 'IMAGE'
+      ? (message.content?.trim() ? `📷 ${message.content.trim()}` : '📷 Sent a photo')
+      : message.messageType === 'MISSED_CALL'
+      ? '📞 Missed call'
+      : (message.content?.trim() || 'New message');
 
     recipientIds.forEach((recipientId) => {
       io.to(`user:${recipientId}`).emit('message_notification', {
@@ -1138,17 +1212,17 @@ export const sendChatMessage = async (userId, conversationId, data) => {
       });
       io.to(`user:${recipientId}`).emit('new_message', payload);
 
-      // WhatsApp-style FCM Push Notification
+      // WhatsApp-style FCM Push Notification (works in background & killed state)
       createNotification({
         userId: recipientId,
         type: 'CHAT_MESSAGE',
-        title: message.sender.displayName,
+        title: message.sender?.displayName || 'New Message',
         message: msgPreview,
         data: {
           conversationId: targetConvId,
           senderId: userId,
-          senderName: message.sender.displayName,
-          senderAvatar: message.sender.avatarUrl || '',
+          senderName: message.sender?.displayName || 'User',
+          senderAvatar: message.sender?.avatarUrl || '',
           route: '/chat-conversation',
         },
         sendPush: true,

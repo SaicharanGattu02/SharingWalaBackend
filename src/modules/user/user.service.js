@@ -7,7 +7,7 @@ import { sendRideNotificationPush } from '../../config/firebase.js';
 import { toAbsoluteUrl, getServerBaseUrl } from '../../utils/urlHelper.js';
 import { createNotification } from '../notification/notification.service.js';
 import { getLiveTripState } from '../rider/trip.socket.js';
-import { resolveRideRouteData, geocodePlaceName } from '../../utils/polyline.js';
+import { resolveRideRouteData, geocodePlaceName, haversineDistanceKm } from '../../utils/polyline.js';
 
 const defaultMockRides = [
   {
@@ -613,7 +613,51 @@ export const enrichRideWithUserBooking = (formattedRide, rideBookings = [], curr
  * 4. Search Available Rides for Commuters
  */
 export const searchUserRides = async (query = {}, currentUserId = null) => {
-  const { origin, destination, mode, womenOnly, verifiedOnly, search, q, date } = query;
+  const {
+    origin,
+    destination,
+    pickup,
+    pickupArea,
+    pickupPoint,
+    drop,
+    dropoff,
+    dropArea,
+    dropoffPoint,
+    area,
+    location,
+    originLat,
+    originLng,
+    destLat,
+    destLng,
+    pickupLat,
+    pickupLng,
+    dropoffLat,
+    dropoffLng,
+    lat,
+    lng,
+    radiusKm,
+    mode,
+    womenOnly,
+    verifiedOnly,
+    search,
+    q,
+    date,
+    seatsNeeded,
+  } = query;
+
+  const effectiveOrigin = String(origin || pickup || pickupArea || pickupPoint || '').trim();
+  const effectiveDestination = String(destination || drop || dropoff || dropArea || dropoffPoint || '').trim();
+  const effectiveArea = String(area || location || '').trim();
+  const keyword = String(search || q || '').trim();
+  const seatsNeededNum = Math.max(1, parseInt(seatsNeeded, 10) || 1);
+
+  const pLat = Number(originLat ?? pickupLat ?? lat);
+  const pLng = Number(originLng ?? pickupLng ?? lng);
+  const dLat = Number(destLat ?? dropoffLat);
+  const dLng = Number(destLng ?? dropoffLng);
+  const hasPickupCoords = Number.isFinite(pLat) && Number.isFinite(pLng) && (pLat !== 0 || pLng !== 0);
+  const hasDropCoords = Number.isFinite(dLat) && Number.isFinite(dLng) && (dLat !== 0 || dLng !== 0);
+  const maxRadiusKm = Number.isFinite(Number(radiusKm)) && Number(radiusKm) > 0 ? Number(radiusKm) : 12;
 
   const startOfToday = new Date();
   startOfToday.setHours(0, 0, 0, 0);
@@ -637,7 +681,7 @@ export const searchUserRides = async (query = {}, currentUserId = null) => {
 
   const whereClause = {
     status: 'PUBLISHED',
-    availableSeats: { gt: 0 },
+    availableSeats: { gte: seatsNeededNum },
     departureAt: departureAtFilter,
   };
 
@@ -665,40 +709,48 @@ export const searchUserRides = async (query = {}, currentUserId = null) => {
     return parts[0] || str.trim();
   };
 
+  const buildLocationOrConditions = (term, fields = ['start', 'stops']) => {
+    const clean = cleanLoc(term);
+    const tokens = term.split(/[,;\-\/]/).map((s) => s.trim()).filter((s) => s.length >= 3);
+    const values = Array.from(new Set([term, clean, ...tokens.slice(0, 3)].filter(Boolean)));
+    const orList = [];
+    for (const val of values) {
+      if (fields.includes('start')) orList.push({ startLocationName: { contains: val } });
+      if (fields.includes('end')) orList.push({ endLocationName: { contains: val } });
+      if (fields.includes('stops')) orList.push({ stops: { some: { name: { contains: val } } } });
+    }
+    return orList;
+  };
+
   const andConditions = [];
 
-  if (origin && origin.trim()) {
-    const origClean = cleanLoc(origin);
-    const origTokens = origin.split(/[,;\-\/]/).map((s) => s.trim()).filter((s) => s.length >= 3);
-    const originMatchList = [
-      { startLocationName: { contains: origin.trim() } },
-      ...(origClean ? [{ startLocationName: { contains: origClean } }] : []),
-      ...origTokens.slice(0, 3).map((t) => ({ startLocationName: { contains: t } })),
-    ];
-    andConditions.push({ OR: originMatchList });
+  if (effectiveOrigin) {
+    andConditions.push({ OR: buildLocationOrConditions(effectiveOrigin, ['start', 'stops']) });
   }
 
-  if (destination && destination.trim()) {
-    const destClean = cleanLoc(destination);
-    const destTokens = destination.split(/[,;\-\/]/).map((s) => s.trim()).filter((s) => s.length >= 3);
-    const destMatchList = [
-      { endLocationName: { contains: destination.trim() } },
-      ...(destClean ? [{ endLocationName: { contains: destClean } }] : []),
-      ...destTokens.slice(0, 3).map((t) => ({ endLocationName: { contains: t } })),
-    ];
-    andConditions.push({ OR: destMatchList });
+  if (effectiveDestination) {
+    andConditions.push({ OR: buildLocationOrConditions(effectiveDestination, ['end', 'stops']) });
   }
 
-  const keyword = (search || q || '').trim().toLowerCase();
-  if (keyword) {
+  if (effectiveArea) {
     andConditions.push({
       OR: [
-        { startLocationName: { contains: keyword } },
-        { endLocationName: { contains: keyword } },
-        { notes: { contains: keyword } },
-        { vehicle: { make: { contains: keyword } } },
-        { vehicle: { model: { contains: keyword } } },
-        { vehicle: { registrationNumber: { contains: keyword } } },
+        ...buildLocationOrConditions(effectiveArea, ['start', 'end', 'stops']),
+        { notes: { contains: cleanLoc(effectiveArea) || effectiveArea } },
+      ],
+    });
+  }
+
+  if (keyword) {
+    const kwClean = cleanLoc(keyword) || keyword;
+    andConditions.push({
+      OR: [
+        ...buildLocationOrConditions(keyword, ['start', 'end', 'stops']),
+        { notes: { contains: kwClean } },
+        { driver: { user: { displayName: { contains: kwClean } } } },
+        { vehicle: { make: { contains: kwClean } } },
+        { vehicle: { model: { contains: kwClean } } },
+        { vehicle: { registrationNumber: { contains: kwClean } } },
       ],
     });
   }
@@ -732,15 +784,14 @@ export const searchUserRides = async (query = {}, currentUserId = null) => {
       },
     },
     orderBy: { departureAt: 'asc' },
-    take: 30,
+    take: 40,
   });
 
-  // If strict AND location matching returned no rides, perform relaxed search
-  // so newly offered rides are visible to commuters even if search inputs contain slight variations
+  // If strict AND location matching returned no rides, perform relaxed search (pickup OR drop OR area OR nearby coords)
   if (rides.length === 0) {
     const relaxedWhere = {
       status: 'PUBLISHED',
-      availableSeats: { gt: 0 },
+      availableSeats: { gte: seatsNeededNum },
       departureAt: departureAtFilter,
     };
     if (isWomenOnly) relaxedWhere.womenOnly = true;
@@ -749,18 +800,26 @@ export const searchUserRides = async (query = {}, currentUserId = null) => {
       relaxedWhere.vehicle = { vehicleType: mode === 'bikepool' ? 'BIKE' : 'CAR' };
     }
 
-    // Try finding rides matching either origin OR destination
     const orLocationMatch = [];
-    if (origin && origin.trim()) {
-      const origClean = cleanLoc(origin);
-      orLocationMatch.push({ startLocationName: { contains: origClean } });
+    if (effectiveOrigin) {
+      orLocationMatch.push(...buildLocationOrConditions(effectiveOrigin, ['start', 'end', 'stops']));
     }
-    if (destination && destination.trim()) {
-      const destClean = cleanLoc(destination);
-      orLocationMatch.push({ endLocationName: { contains: destClean } });
+    if (effectiveDestination) {
+      orLocationMatch.push(...buildLocationOrConditions(effectiveDestination, ['start', 'end', 'stops']));
+    }
+    if (effectiveArea) {
+      orLocationMatch.push(...buildLocationOrConditions(effectiveArea, ['start', 'end', 'stops']));
+    }
+    if (keyword) {
+      const kwClean = cleanLoc(keyword) || keyword;
+      orLocationMatch.push(
+        ...buildLocationOrConditions(keyword, ['start', 'end', 'stops']),
+        { notes: { contains: kwClean } },
+        { driver: { user: { displayName: { contains: kwClean } } } }
+      );
     }
 
-    if (orLocationMatch.length > 0) {
+    if (orLocationMatch.length > 0 && !hasPickupCoords && !hasDropCoords) {
       relaxedWhere.OR = orLocationMatch;
     }
 
@@ -785,15 +844,15 @@ export const searchUserRides = async (query = {}, currentUserId = null) => {
         },
       },
       orderBy: { departureAt: 'asc' },
-      take: 30,
+      take: 40,
     });
   }
 
-  // If still no rides found in DB with relaxed location, fetch all active published rides
+  // If still no rides found in DB with relaxed location, fetch active published rides
   if (rides.length === 0) {
     const broadWhere = {
       status: 'PUBLISHED',
-      availableSeats: { gt: 0 },
+      availableSeats: { gte: seatsNeededNum },
       departureAt: departureAtFilter,
     };
     if (isWomenOnly) broadWhere.womenOnly = true;
@@ -835,11 +894,66 @@ export const searchUserRides = async (query = {}, currentUserId = null) => {
     return !isNaN(depTime) && depTime >= nowMs;
   });
 
+  // Score rides for area/pickup/drop relevance (text + stops + coordinate proximity)
+  const computeRideMatchScore = (r) => {
+    let score = 0;
+    const startLower = (r.startLocationName || '').toLowerCase();
+    const endLower = (r.endLocationName || '').toLowerCase();
+    const stopNames = (r.stops || []).map((s) => (s.name || '').toLowerCase());
+    const driverLower = (r.driver?.user?.displayName || '').toLowerCase();
+    const notesLower = (r.notes || '').toLowerCase();
+
+    const matchesAny = (term, target) => {
+      const clean = cleanLoc(term).toLowerCase();
+      return (clean && target.includes(clean)) || target.includes(term.toLowerCase());
+    };
+
+    if (effectiveOrigin) {
+      if (matchesAny(effectiveOrigin, startLower)) score += 45;
+      else if (stopNames.some((n) => matchesAny(effectiveOrigin, n))) score += 32;
+      else if (matchesAny(effectiveOrigin, endLower)) score += 15;
+    }
+    if (effectiveDestination) {
+      if (matchesAny(effectiveDestination, endLower)) score += 45;
+      else if (stopNames.some((n) => matchesAny(effectiveDestination, n))) score += 32;
+      else if (matchesAny(effectiveDestination, startLower)) score += 15;
+    }
+    if (effectiveArea) {
+      if (matchesAny(effectiveArea, startLower) || matchesAny(effectiveArea, endLower)) score += 40;
+      else if (stopNames.some((n) => matchesAny(effectiveArea, n))) score += 30;
+    }
+    if (keyword) {
+      if (matchesAny(keyword, startLower) || matchesAny(keyword, endLower)) score += 35;
+      else if (stopNames.some((n) => matchesAny(keyword, n))) score += 28;
+      else if (matchesAny(keyword, driverLower) || matchesAny(keyword, notesLower)) score += 25;
+    }
+
+    const coordPoints = [
+      { lat: Number(r.startLat), lng: Number(r.startLng) },
+      { lat: Number(r.endLat), lng: Number(r.endLng) },
+      ...(r.stops || []).map((s) => ({ lat: Number(s.latitude), lng: Number(s.longitude) })),
+    ].filter((pt) => Number.isFinite(pt.lat) && Number.isFinite(pt.lng) && (pt.lat !== 0 || pt.lng !== 0));
+
+    if (hasPickupCoords && coordPoints.length > 0) {
+      const minDist = Math.min(...coordPoints.map((pt) => haversineDistanceKm(pLat, pLng, pt.lat, pt.lng)));
+      if (minDist <= maxRadiusKm) score += Math.max(10, Math.round(40 - minDist * 2.5));
+    }
+    if (hasDropCoords && coordPoints.length > 0) {
+      const minDist = Math.min(...coordPoints.map((pt) => haversineDistanceKm(dLat, dLng, pt.lat, pt.lng)));
+      if (minDist <= maxRadiusKm) score += Math.max(10, Math.round(40 - minDist * 2.5));
+    }
+
+    return score;
+  };
+
+  futureRides.sort((a, b) => computeRideMatchScore(b) - computeRideMatchScore(a));
+
   // Query active recurring routes from database so they are always visible in search results
   let dbRecurringRides = [];
   try {
     const recurringWhere = {
       isActive: true,
+      totalSeats: { gte: seatsNeededNum },
     };
     if (mode && mode !== 'all') {
       recurringWhere.vehicle = { vehicleType: mode === 'bikepool' ? 'BIKE' : 'CAR' };
@@ -847,17 +961,38 @@ export const searchUserRides = async (query = {}, currentUserId = null) => {
     if (isVerifiedOnly) {
       recurringWhere.driver = { verificationStatus: 'APPROVED' };
     }
-    if (origin && origin.trim()) {
-      const origClean = cleanLoc(origin);
-      if (origClean) {
-        recurringWhere.startLocationName = { contains: origClean };
+    const recAnd = [];
+    if (effectiveOrigin) {
+      const origClean = cleanLoc(effectiveOrigin);
+      if (origClean) recAnd.push({ startLocationName: { contains: origClean } });
+    }
+    if (effectiveDestination) {
+      const destClean = cleanLoc(effectiveDestination);
+      if (destClean) recAnd.push({ endLocationName: { contains: destClean } });
+    }
+    if (effectiveArea) {
+      const areaClean = cleanLoc(effectiveArea);
+      if (areaClean) {
+        recAnd.push({
+          OR: [
+            { startLocationName: { contains: areaClean } },
+            { endLocationName: { contains: areaClean } },
+          ],
+        });
       }
     }
-    if (destination && destination.trim()) {
-      const destClean = cleanLoc(destination);
-      if (destClean) {
-        recurringWhere.endLocationName = { contains: destClean };
-      }
+    if (keyword) {
+      const kwClean = cleanLoc(keyword) || keyword;
+      recAnd.push({
+        OR: [
+          { startLocationName: { contains: kwClean } },
+          { endLocationName: { contains: kwClean } },
+          { driver: { user: { displayName: { contains: kwClean } } } },
+        ],
+      });
+    }
+    if (recAnd.length > 0) {
+      recurringWhere.AND = recAnd;
     }
 
     const recRides = await prisma.recurringRide.findMany({
