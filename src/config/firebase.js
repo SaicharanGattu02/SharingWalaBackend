@@ -362,6 +362,8 @@ export const sendCallEndedPush = async ({ recipientUserId, callerId, endedAt }) 
   return true;
 };
 
+const recentRidePushDedup = new Map();
+
 /**
  * Send Standard Push Notification (for Ride Requests, Seat Confirmed, Cancellations, etc.)
  */
@@ -385,6 +387,25 @@ export const sendRideNotificationPush = async ({
     if (dp?.userId) targetUserId = dp.userId;
   } catch (_) {}
 
+  const isChatMessage = data.type === 'CHAT_MESSAGE' || Boolean(data.conversationId);
+
+  // Guard against duplicate non-chat ride pushes (e.g. REST + Socket + double tap within 15s)
+  if (!isChatMessage) {
+    const dedupKey = `${targetUserId}|${data.type || ''}|${data.bookingId || data.rideId || ''}|${title}|${body}`;
+    const prevMs = recentRidePushDedup.get(dedupKey) || 0;
+    if (Date.now() - prevMs < 15000) {
+      console.log(`ℹ️ [FCM] Skipping duplicate ride push for ${targetUserId}: "${title}"`);
+      return false;
+    }
+    recentRidePushDedup.set(dedupKey, Date.now());
+    if (recentRidePushDedup.size > 500) {
+      const cutoff = Date.now() - 15000;
+      for (const [k, t] of recentRidePushDedup.entries()) {
+        if (t < cutoff) recentRidePushDedup.delete(k);
+      }
+    }
+  }
+
   const tokens = await getDeliverableTokens(targetUserId);
   if (tokens.length === 0) {
     console.log(`ℹ️ [FCM] No registered push token for user ${targetUserId}`);
@@ -407,7 +428,11 @@ export const sendRideNotificationPush = async ({
   stringifiedData.click_action = 'FLUTTER_NOTIFICATION_CLICK';
 
   const customChannelId = (process.env.FCM_ANDROID_CHANNEL_ID || '').trim();
-  const isChatMessage = data.type === 'CHAT_MESSAGE' || Boolean(data.conversationId);
+  const notifTag = isChatMessage && data.conversationId
+    ? `chat_${data.conversationId}`
+    : (data.type && (data.bookingId || data.rideId)
+        ? `${data.type}_${data.bookingId || data.rideId}`
+        : undefined);
 
   const results = await Promise.allSettled(
     tokens.map((token) => {
@@ -423,7 +448,7 @@ export const sendRideNotificationPush = async ({
           ttl: 24 * 60 * 60 * 1000, // 24 hours (ttl in Firebase Admin SDK is in milliseconds)
           notification: {
             ...(customChannelId ? { channelId: customChannelId } : {}),
-            ...(isChatMessage && data.conversationId ? { tag: `chat_${data.conversationId}` } : {}),
+            ...(notifTag ? { tag: notifTag } : {}),
             sound: 'default',
             defaultSound: true,
             defaultVibrateTimings: true,

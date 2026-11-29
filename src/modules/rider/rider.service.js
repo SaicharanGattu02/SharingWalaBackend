@@ -1324,7 +1324,8 @@ export const respondToPassengerRequest = async (userId, bookingId, actionOrStatu
     // --- Action: ONBOARD (Picked Up) ---
     if (isOnboard) {
       let notes = booking.passengerNotes || '';
-      if (!notes.includes('[ONBOARD]')) {
+      const alreadyOnboard = notes.includes('[ONBOARD]');
+      if (!alreadyOnboard) {
         notes = `${notes} [ONBOARD]`.trim();
       }
 
@@ -1352,7 +1353,7 @@ export const respondToPassengerRequest = async (userId, bookingId, actionOrStatu
       });
 
       const targetPassengerId = booking.passenger?.id || booking.passengerId;
-      if (targetPassengerId) {
+      if (targetPassengerId && !alreadyOnboard) {
         createNotification({
           userId: targetPassengerId,
           type: 'BOOKING_ACCEPTED',
@@ -1408,6 +1409,7 @@ export const respondToPassengerRequest = async (userId, bookingId, actionOrStatu
 
     // --- Action: DROPOFF (Passenger Dropped Off / Completed) ---
     if (isDropoff) {
+      const alreadyCompleted = booking.status === 'COMPLETED';
       const cleanNotes = (booking.passengerNotes || '').replace(/\[ONBOARD\]/g, '').trim();
       const updated = await tx.booking.update({
         where: { id: bookingId },
@@ -1427,7 +1429,7 @@ export const respondToPassengerRequest = async (userId, bookingId, actionOrStatu
       const allPassengersDroppedOff = remainingPassengersCount === 0;
 
       const targetPassengerId = booking.passenger?.id || booking.passengerId;
-      if (targetPassengerId) {
+      if (targetPassengerId && !alreadyCompleted) {
         createNotification({
           userId: targetPassengerId,
           type: 'RATING_REQUEST',

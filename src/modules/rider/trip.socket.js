@@ -278,11 +278,13 @@ export const registerTripSocketHandlers = (io, socket) => {
       try {
         const booking = await prisma.booking.findFirst({
           where: { id: bookingId, rideId: tripId },
-          select: { passengerId: true, passengerNotes: true, acceptedAt: true, completedAt: true },
+          select: { passengerId: true, status: true, passengerNotes: true, acceptedAt: true, completedAt: true },
         });
         if (!booking) return;
         targetPassengerId = booking.passengerId;
 
+        const alreadyOnboard = (booking.passengerNotes || '').includes('[ONBOARD]');
+        const alreadyCompleted = booking.status === 'COMPLETED';
         const cleanNotes = (booking.passengerNotes || '').replace(/\[ONBOARD\]/g, '').trim();
         const updateData = {};
 
@@ -313,9 +315,9 @@ export const registerTripSocketHandlers = (io, socket) => {
           allPassengersDroppedOff = remainingPassengersCount === 0;
         }
 
-        // Send push & in-app notification to the passenger
+        // Send push & in-app notification only on genuine state transition (prevents REST+Socket duplicates)
         if (targetPassengerId) {
-          if (isPickedUp) {
+          if (isPickedUp && !alreadyOnboard) {
             createNotification({
               userId: targetPassengerId,
               type: 'BOOKING_ACCEPTED',
@@ -328,7 +330,7 @@ export const registerTripSocketHandlers = (io, socket) => {
               },
               sendPush: true,
             }).catch((e) => console.warn('Failed to notify passenger of onboard:', e.message));
-          } else if (isDroppedOff) {
+          } else if (isDroppedOff && !alreadyCompleted) {
             createNotification({
               userId: targetPassengerId,
               type: 'RATING_REQUEST',
