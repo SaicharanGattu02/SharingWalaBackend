@@ -441,15 +441,13 @@ export const sendRideNotificationPush = async ({
 
       // Include native notification block for both chat and ride/booking pushes so
       // Android OS displays them even when the app is killed and background isolates
-      // are throttled. When the background isolate does wake up, it replaces the
-      // tagged OS notification with the rich inline-reply notification.
+      // are throttled.
       message.notification = {
         title: String(title),
         body: String(body),
       };
       message.android.notification = {
         channelId: targetChannelId,
-        ...(isChatMessage ? { tag: `chat_${data.conversationId || targetUserId}` } : {}),
         sound: 'default',
         priority: 'max',
         defaultSound: true,
