@@ -342,6 +342,8 @@ model User {
   tripMemberships      TripMember[]
   parkingSlots         ParkingSlot[]              @relation("ParkingOwnerSlots")
   parkingBookings      ParkingBooking[]           @relation("ParkingUserBookings")
+  walaAiSessions       WalaAiSession[]
+  walaAiMessages       WalaAiMessage[]
 
   @@index([status, deletedAt])
   @@index([createdAt])
@@ -1334,6 +1336,49 @@ model ParkingBooking {
   @@index([userId, createdAt])
   @@index([slotId, status])
   @@map("parking_bookings")
+}
+
+// ------------------------------------------------------------------------------
+// DOMAIN: WALA AI ASSISTANT
+// ------------------------------------------------------------------------------
+
+enum WalaAiRole {
+  USER
+  ASSISTANT
+}
+
+model WalaAiSession {
+  id          String          @id @default(cuid())
+  userId      String          @map("user_id")
+  contextJson Json?           @map("context_json")
+  createdAt   DateTime        @default(now()) @map("created_at")
+  updatedAt   DateTime        @updatedAt @map("updated_at")
+
+  user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages    WalaAiMessage[]
+
+  @@index([userId, updatedAt])
+  @@map("wala_ai_sessions")
+}
+
+model WalaAiMessage {
+  id          String        @id @default(cuid())
+  sessionId   String        @map("session_id")
+  userId      String        @map("user_id")
+  role        WalaAiRole
+  content     String        @db.Text
+  language    String        @default("en")
+  intent      String?
+  cardsJson   Json?         @map("cards_json")
+  actionsJson Json?         @map("actions_json")
+  createdAt   DateTime      @default(now()) @map("created_at")
+
+  session     WalaAiSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, createdAt])
+  @@index([userId, createdAt])
+  @@map("wala_ai_messages")
 }
 
 
