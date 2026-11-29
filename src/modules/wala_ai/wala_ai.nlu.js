@@ -237,6 +237,7 @@ export function analyzeMessage(message, prevContext = {}) {
   const intents = [];
   const hasStranger = /\b(stranger|strangers|meetup|meetups|reel|reels|group trip|solo|buddy)\b/.test(norm);
   const hasPostStranger = hasStranger && /\b(post|create|add|host|start|organize)\b/.test(norm);
+  const hasBudgetPlanner = /\b(trip budget planner|budget planner|globe planner|weather)\b/.test(norm);
   const hasParking = /\b(parking|park|slot|garage)\b/.test(norm);
   const hasAddParking = hasParking && /\b(add|list|offer|post|create|host|rent|my space)\b/.test(norm);
   const hasCancel = /\b(cancel)\b/.test(norm);
@@ -263,7 +264,8 @@ export function analyzeMessage(message, prevContext = {}) {
 
     if (hasMyBookings && !hasCancel) intents.push('MY_BOOKINGS');
     if (hasOfferRide) intents.push('OFFER_RIDE_HELP');
-    if (hasPlanTrip) intents.push('PLAN_TRIP');
+    if (hasBudgetPlanner) intents.push('TRIP_BUDGET_PLANNER');
+    else if (hasPlanTrip) intents.push('PLAN_TRIP');
     if (hasRideSearch) intents.push('SEARCH_RIDES');
     if (hasBookAction && !hasParking && !hasRideSearch && prevContext.selectedRideId) {
       intents.push('PREPARE_BOOK_RIDE');

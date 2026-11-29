@@ -103,37 +103,54 @@ async function toolSearchRides({ origin, destination, mode, seats, maxPrice }) {
     take: 5,
   });
 
-  return rides.map((r) => {
-    const costPerSeat = Number(r.pricing?.costPerSeat ?? 0);
-    const isBike = r.vehicle?.vehicleType === 'BIKE';
-    return {
-      type: 'RIDE',
-      id: r.id,
-      title: `${r.startLocationName} → ${r.endLocationName}`,
-      subtitle: `${isBike ? 'Bikepool' : 'Carpool'} • ${r.availableSeats} seat(s) • ₹${costPerSeat.toFixed(0)}/seat`,
-      meta: `Host: ${r.driver?.user?.displayName || 'Captain'} • ${new Date(r.departureAt).toLocaleString()}`,
-      route: '/ride-details',
-      routeExtra: { rideId: r.id },
-      actionLabel: 'Book Ride',
-      confirmAction: {
-        type: 'BOOK_RIDE',
-        rideId: r.id,
-        seats: seats || 1,
+  return {
+    rides: rides.map((r) => {
+      const costPerSeat = Number(r.pricing?.costPerSeat ?? 0);
+      const isBike = r.vehicle?.vehicleType === 'BIKE';
+      return {
+        type: 'RIDE',
+        id: r.id,
         title: `${r.startLocationName} → ${r.endLocationName}`,
-        pricePerSeat: costPerSeat,
-      },
-    };
-  });
+        subtitle: `${isBike ? 'Bikepool' : 'Carpool'} • ${r.availableSeats} seat(s) • ₹${costPerSeat.toFixed(0)}/seat`,
+        meta: `Host: ${r.driver?.user?.displayName || 'Captain'} • ${new Date(r.departureAt).toLocaleString()}`,
+        route: '/ride-details',
+        routeExtra: { rideId: r.id },
+        actionLabel: 'Details',
+        confirmAction: {
+          type: 'BOOK_RIDE',
+          rideId: r.id,
+          seats: seats || 1,
+          title: `${r.startLocationName} → ${r.endLocationName}`,
+          pricePerSeat: costPerSeat,
+        },
+      };
+    }),
+    isFallback: false,
+  };
+}
+
+async function toolSearchRidesWithFallback({ origin, destination, mode, seats, maxPrice }) {
+  const exact = await toolSearchRides({ origin, destination, mode, seats, maxPrice });
+  if (exact.rides.length > 0 || (!origin && !destination)) {
+    return exact;
+  }
+  const broad = await toolSearchRides({ mode, seats, maxPrice });
+  return { rides: broad.rides, isFallback: broad.rides.length > 0 };
 }
 
 async function toolSearchParking({ lat, lng, query, vehicleType }) {
-  const slots = await parkingService.listNearbySlots({
+  let slots = await parkingService.listNearbySlots({
     lat,
     lng,
     query: query || '',
     vehicleType: vehicleType || '',
   });
-  return slots.slice(0, 5).map((s) => ({
+  let isFallback = false;
+  if (slots.length === 0 && (query || vehicleType)) {
+    slots = await parkingService.listNearbySlots({ lat, lng, query: '', vehicleType: '' });
+    isFallback = slots.length > 0;
+  }
+  const cards = slots.slice(0, 5).map((s) => ({
     type: 'PARKING',
     id: s.id,
     title: s.title,
@@ -141,8 +158,21 @@ async function toolSearchParking({ lat, lng, query, vehicleType }) {
     meta: `${s.isAvailable ? 'Available' : 'Full'}${s.distanceKm !== null ? ` • ${s.distanceKm} km away` : ''} • ${s.vehicleTypes.join(', ')}`,
     route: '/parking/details',
     routeExtra: s,
-    actionLabel: 'Book Parking',
+    actionLabel: 'Details',
+    ...(s.isAvailable
+      ? {
+          confirmAction: {
+            type: 'BOOK_PARKING',
+            slotId: s.id,
+            title: s.title,
+            vehicleType: vehicleType || (s.vehicleTypes[0] || 'car'),
+            durationHours: 2,
+            pricePerHour: s.pricePerHour,
+          },
+        }
+      : {}),
   }));
+  return { cards, isFallback };
 }
 
 async function toolGetMyBookings(userId) {
@@ -225,7 +255,12 @@ async function toolSearchStranger({ query, userId }) {
       subtitle: `Stranger Trip • ${t.availableSeats ?? t.seatsLeft ?? ''} seat(s) • ₹${t.pricePerPerson ?? t.price ?? 0}`,
       meta: `${t.date || ''} ${t.time || ''}`.trim(),
       route: '/stranger-mode',
-      actionLabel: 'Open Stranger Mode',
+      actionLabel: 'Open',
+      confirmAction: {
+        type: 'JOIN_STRANGER_TRIP',
+        tripId: t.id,
+        title: t.title || `${t.origin || ''} → ${t.destination || ''}`,
+      },
     });
     if (cards.length >= 3) break;
   }
@@ -322,6 +357,31 @@ async function executeConfirmedAction(userId, pendingAction) {
     };
   }
 
+  if (pendingAction.type === 'BOOK_PARKING') {
+    const booking = await parkingService.bookSlot(userId, {
+      slotId: pendingAction.slotId,
+      vehicleType: pendingAction.vehicleType || 'car',
+      bookingDate: new Date().toISOString(),
+      durationHours: pendingAction.durationHours || 2,
+    });
+    return {
+      reply: `Parking booked! **${booking.slotTitle}** for **${booking.durationHours}h** (${booking.vehicleType}) • Total: **₹${booking.totalAmount}**`,
+      cards: [],
+      actions: [{ label: 'My Parking', route: '/parking/my', primary: true }],
+    };
+  }
+
+  if (pendingAction.type === 'JOIN_STRANGER_TRIP') {
+    const res = await strangerService.joinStrangerTrip(userId, pendingAction.tripId, {
+      seats: 1,
+    });
+    return {
+      reply: res?.message || `Join request sent for **${pendingAction.title}**!`,
+      cards: [],
+      actions: [{ label: 'Open Stranger Mode', route: '/stranger-mode', primary: true }],
+    };
+  }
+
   if (pendingAction.type === 'CANCEL_RIDE_BOOKING') {
     const booking = await prisma.booking.findUnique({
       where: { id: pendingAction.bookingId },
@@ -389,7 +449,8 @@ function buildTripPlanReply({ destination, days, people, budget }) {
       'Open Stranger Mode',
     ],
     actions: [
-      { label: 'Explore Group Trips', route: '/stranger-mode', primary: true },
+      { label: 'Trip Budget Planner', route: '/stranger-globe', primary: true },
+      { label: 'Explore Group Trips', route: '/stranger-mode' },
       { label: 'Search Rides', route: '/search' },
     ],
   };
@@ -455,8 +516,8 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, preferr
     ...prevCtx,
     language: effectiveLang,
     lastIntent: primaryIntent,
-    origin: nlu.entities.origin ?? prevCtx.origin ?? null,
-    destination: nlu.entities.destination ?? prevCtx.destination ?? null,
+    origin: nlu.entities.origin ?? (primaryIntent === 'SEARCH_RIDES' ? null : prevCtx.origin ?? null),
+    destination: nlu.entities.destination ?? (primaryIntent === 'SEARCH_RIDES' || primaryIntent === 'SEARCH_PARKING' ? null : prevCtx.destination ?? null),
     mode: nlu.entities.mode ?? prevCtx.mode ?? null,
     budget: nlu.entities.budget ?? prevCtx.budget ?? null,
     days: nlu.entities.days ?? prevCtx.days ?? null,
@@ -521,16 +582,30 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, preferr
     ];
     suggestions = ['Find nearby parking', 'Show my bookings'];
   } else if (primaryIntent === 'SEARCH_PARKING') {
-    cards = await toolSearchParking({
+    const parkRes = await toolSearchParking({
       lat,
       lng,
       query: nlu.entities.destination || '',
       vehicleType: nlu.entities.mode || '',
     });
-    reply =
-      cards.length > 0
-        ? `Found **${cards.length}** parking slot(s)${nlu.entities.destination ? ` near **${nlu.entities.destination}**` : ''}. Tap any slot to pick date, hours & book:`
-        : 'No matching parking slots found right now. Try searching all nearby slots or list your own!';
+    cards = parkRes.cards;
+    if (cards.length > 0) {
+      if (effectiveLang === 'hi') {
+        reply = parkRes.isFallback
+          ? `पास में **${cards.length}** उपलब्ध पार्किंग स्लॉट मिले। सीधे बुक करने के लिए **Quick Book** दबाएँ:`
+          : `**${cards.length}** पार्किंग स्लॉट मिले। सीधे बुक करने के लिए **Quick Book** दबाएँ:`;
+      } else if (effectiveLang === 'te') {
+        reply = `**${cards.length}** పార్కింగ్ స్లాట్‌లు దొరికాయి. నేరుగా బుక్ చేయడానికి **Quick Book** నొక్కండి:`;
+      } else {
+        reply = parkRes.isFallback
+          ? `Showing **${cards.length}** available nearby parking slot(s). Tap **Quick Book** to reserve right here:`
+          : `Found **${cards.length}** parking slot(s)${nlu.entities.destination ? ` near **${nlu.entities.destination}**` : ''}. Tap **Quick Book** to reserve right here:`;
+      }
+    } else {
+      reply = effectiveLang === 'hi'
+        ? 'अभी कोई पार्किंग स्लॉट उपलब्ध नहीं है।'
+        : 'No parking slots available right now.';
+    }
     actions = [
       { label: 'Browse All Parking', route: '/parking/find', primary: true },
       { label: 'Add Parking Slot', route: '/parking/add' },
@@ -583,6 +658,18 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, preferr
       { label: 'Stranger Reels', route: '/stranger-reels' },
     ];
     suggestions = ['Post a stranger trip', 'Plan a trip', 'Find a ride'];
+  } else if (primaryIntent === 'TRIP_BUDGET_PLANNER') {
+    reply =
+      'Open the **3D Trip Budget Planner** to explore destinations with live weather, budget estimates & daily plans — or tell me a city, days, and budget right here!';
+    actions = [
+      { label: 'Open Trip Budget Planner', route: '/stranger-globe', primary: true },
+      { label: 'Open Stranger Mode', route: '/stranger-mode' },
+    ];
+    suggestions = [
+      'Plan a 3-day Manali trip under ₹15,000',
+      'Weekend trip to Goa with 3 friends',
+      'Show stranger trips',
+    ];
   } else if (primaryIntent === 'PLAN_TRIP') {
     const plan = buildTripPlanReply({
       destination: mergedCtx.destination,
@@ -591,30 +678,43 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, preferr
       budget: mergedCtx.budget,
     });
     if (mergedCtx.destination) {
-      const [rides, strangerCards] = await Promise.all([
-        toolSearchRides({ destination: mergedCtx.destination, seats: mergedCtx.people || 1 }),
+      const [rideRes, strangerCards] = await Promise.all([
+        toolSearchRidesWithFallback({ destination: mergedCtx.destination, seats: mergedCtx.people || 1 }),
         toolSearchStranger({ query: mergedCtx.destination, userId }),
       ]);
-      cards = [...rides.slice(0, 2), ...strangerCards.slice(0, 2)];
+      cards = [...rideRes.rides.slice(0, 2), ...strangerCards.slice(0, 2)];
     }
     reply = plan.reply;
     actions = plan.actions;
     suggestions = plan.suggestions;
   } else if (primaryIntent === 'SEARCH_RIDES') {
-    cards = await toolSearchRides({
+    const rideRes = await toolSearchRidesWithFallback({
       origin: nlu.entities.origin,
       destination: mergedCtx.destination,
       mode: mergedCtx.mode,
       seats: mergedCtx.people || 1,
       maxPrice: mergedCtx.budget,
     });
+    cards = rideRes.rides;
     if (cards.length > 0) {
-      reply = `Found **${cards.length}** available ride(s)${mergedCtx.destination ? ` to **${mergedCtx.destination}**` : ''}. Tap **Book Ride** to send a request:`;
+      if (effectiveLang === 'hi') {
+        reply = rideRes.isFallback
+          ? `सटीक मैच नहीं मिला, लेकिन अभी **${cards.length}** लाइव राइड उपलब्ध हैं — **Quick Request** दबाएँ:`
+          : `**${cards.length}** उपलब्ध राइड मिलीं। बुक करने के लिए **Quick Request** दबाएँ:`;
+      } else if (effectiveLang === 'te') {
+        reply = `**${cards.length}** లైవ్ రైడ్‌లు అందుబాటులో ఉన్నాయి. బుక్ చేయడానికి **Quick Request** నొక్కండి:`;
+      } else {
+        reply = rideRes.isFallback
+          ? `No exact match for **${mergedCtx.destination}**, so here are **${cards.length}** live ride(s) available right now — tap **Quick Request** to book:`
+          : `Found **${cards.length}** available ride(s)${mergedCtx.destination ? ` to **${mergedCtx.destination}**` : ''}. Tap **Quick Request** to book right here:`;
+      }
       if (cards[0]?.confirmAction) {
         mergedCtx.selectedRideId = cards[0].id;
       }
     } else {
-      reply = `No live rides matched${mergedCtx.destination ? ` for **${mergedCtx.destination}**` : ''} right now. You can open **Search Rides** to browse all routes or check **Stranger Mode** for group trips.`;
+      reply = effectiveLang === 'hi'
+        ? 'अभी कोई लाइव राइड उपलब्ध नहीं है। आप नई राइड ऑफर कर सकते हैं या स्ट्रेंजर मोड देख सकते हैं।'
+        : 'No live rides available right now. You can offer a ride or check Stranger Mode for group trips.';
     }
     actions = [
       { label: 'Open Search Rides', route: '/search', primary: true },
