@@ -189,42 +189,140 @@ export const getMyBookings = async (userId) => {
   return bookings.map(formatBooking);
 };
 
-export const bookSlot = async (userId, { slotId, vehicleType, bookingDate, durationHours }) => {
-  const slot = await prisma.parkingSlot.findUnique({
-    where: { id: slotId },
-    include: {
-      owner: { select: { id: true, displayName: true, phone: true } },
-    },
-  });
+export const getSlotAvailability = async (slotId, dateStr) => {
+  const slot = await prisma.parkingSlot.findUnique({ where: { id: slotId } });
   if (!slot) throw new ApiError(404, 'Parking slot not found');
-  if (!slot.isAvailable) {
-    throw new ApiError(400, 'This parking slot is currently unavailable');
+
+  const target = dateStr ? new Date(dateStr) : new Date();
+  if (Number.isNaN(target.getTime())) {
+    throw new ApiError(400, 'Invalid date');
   }
 
-  const pricePerHour = Number(slot.pricePerHour);
-  const totalAmount = pricePerHour * durationHours;
+  const dayStart = new Date(target.getFullYear(), target.getMonth(), target.getDate(), 0, 0, 0, 0);
+  const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+  const queryStart = new Date(dayStart.getTime() - 24 * 60 * 60 * 1000);
 
-  const booking = await prisma.parkingBooking.create({
-    data: {
-      slotId: slot.id,
-      userId,
-      vehicleType: String(vehicleType).toLowerCase(),
-      bookingDate: new Date(bookingDate),
-      durationHours,
-      pricePerHour,
-      totalAmount,
+  const bookings = await prisma.parkingBooking.findMany({
+    where: {
+      slotId,
       status: 'CONFIRMED',
+      bookingDate: { gte: queryStart, lt: dayEnd },
     },
-    include: {
-      slot: {
-        include: {
-          owner: { select: { id: true, displayName: true, phone: true } },
-        },
-      },
+    select: {
+      id: true,
+      bookingDate: true,
+      durationHours: true,
+      vehicleType: true,
     },
+    orderBy: { bookingDate: 'asc' },
   });
 
-  return formatBooking(booking);
+  const bookedHoursSet = new Set();
+  const bookedRanges = [];
+
+  for (const b of bookings) {
+    const start = new Date(b.bookingDate);
+    const end = new Date(start.getTime() + Number(b.durationHours || 1) * 60 * 60 * 1000);
+    if (end <= dayStart || start >= dayEnd) continue;
+
+    const clampedStart = start < dayStart ? dayStart : start;
+    const clampedEnd = end > dayEnd ? dayEnd : end;
+    const startHour = clampedStart.getHours();
+    const endHour = clampedEnd.getHours() === 0 && clampedEnd.getTime() === dayEnd.getTime()
+      ? 24
+      : Math.ceil((clampedEnd.getTime() - dayStart.getTime()) / (60 * 60 * 1000));
+
+    for (let h = startHour; h < Math.min(24, endHour); h++) {
+      bookedHoursSet.add(h);
+    }
+
+    bookedRanges.push({
+      startIso: start.toISOString(),
+      endIso: end.toISOString(),
+      startHour,
+      endHour,
+      durationHours: b.durationHours,
+      vehicleType: b.vehicleType,
+    });
+  }
+
+  return {
+    slotId,
+    date: dayStart.toISOString().slice(0, 10),
+    isAvailable: Boolean(slot.isAvailable),
+    bookedHours: Array.from(bookedHoursSet).sort((a, b) => a - b),
+    bookedRanges,
+  };
+};
+
+export const bookSlot = async (userId, { slotId, vehicleType, bookingDate, durationHours }) => {
+  const reqStart = new Date(bookingDate);
+  if (Number.isNaN(reqStart.getTime())) {
+    throw new ApiError(400, 'Invalid booking date');
+  }
+  const hours = Math.max(1, Number(durationHours) || 1);
+  const reqEnd = new Date(reqStart.getTime() + hours * 60 * 60 * 1000);
+
+  return prisma.$transaction(async (tx) => {
+    const slot = await tx.parkingSlot.findUnique({
+      where: { id: slotId },
+      include: {
+        owner: { select: { id: true, displayName: true, phone: true } },
+      },
+    });
+    if (!slot) throw new ApiError(404, 'Parking slot not found');
+    if (!slot.isAvailable) {
+      throw new ApiError(400, 'This parking slot is currently unavailable');
+    }
+
+    const searchFrom = new Date(reqStart.getTime() - 24 * 60 * 60 * 1000);
+    const existingBookings = await tx.parkingBooking.findMany({
+      where: {
+        slotId: slot.id,
+        status: 'CONFIRMED',
+        bookingDate: { gte: searchFrom, lt: reqEnd },
+      },
+      select: { id: true, bookingDate: true, durationHours: true },
+    });
+
+    const conflict = existingBookings.find((b) => {
+      const bStart = new Date(b.bookingDate);
+      const bEnd = new Date(bStart.getTime() + Number(b.durationHours || 1) * 60 * 60 * 1000);
+      return bStart < reqEnd && bEnd > reqStart;
+    });
+
+    if (conflict) {
+      throw new ApiError(
+        409,
+        'This parking slot is already booked for the selected date and time. Please choose another time slot.'
+      );
+    }
+
+    const pricePerHour = Number(slot.pricePerHour);
+    const totalAmount = pricePerHour * hours;
+
+    const booking = await tx.parkingBooking.create({
+      data: {
+        slotId: slot.id,
+        userId,
+        vehicleType: String(vehicleType).toLowerCase(),
+        bookingDate: reqStart,
+        durationHours: hours,
+        pricePerHour,
+        totalAmount,
+        status: 'CONFIRMED',
+      },
+      include: {
+        slot: {
+          include: {
+            owner: { select: { id: true, displayName: true, phone: true } },
+          },
+        },
+      },
+    });
+
+    return formatBooking(booking);
+  });
 };
 
 export const cancelBooking = async (userId, bookingId) => {

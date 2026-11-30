@@ -217,6 +217,8 @@ export const getGlobeDestinations = asyncHandler(async (req, res) => {
     lon: req.query.lon,
     days: req.query.days,
     travelers: req.query.travelers,
+    tier: req.query.tier || req.query.stay,
+    transport: req.query.transport,
     q: req.query.q,
     search: req.query.search,
     query: req.query.query,

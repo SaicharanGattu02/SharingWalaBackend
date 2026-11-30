@@ -518,7 +518,7 @@ const saveStore = () => {
       storeFilePath,
       JSON.stringify({ strangerTrips, strangerMeetups, strangerPlans, strangerReels }, null, 2)
     );
-  } catch (e) {}
+  } catch (e) { }
 };
 
 const loadStore = () => {
@@ -557,7 +557,7 @@ const loadStore = () => {
     } else {
       saveStore();
     }
-  } catch (e) {}
+  } catch (e) { }
 };
 
 loadStore();
@@ -1053,7 +1053,7 @@ export const completeStrangerTrip = (userId, tripId) => {
       io.to(`trip:${trip.id}`).emit('trip_completed', { tripId: trip.id });
       io.to(`trip:${trip.id}`).emit('trip:status_change', { tripId: trip.id, status: 'COMPLETED' });
     }
-  } catch (_) {}
+  } catch (_) { }
 
   // Emit trip completion socket events to passengers (without push/in-app notification)
   if (trip.passengers && trip.passengers.length > 0) {
@@ -1066,7 +1066,7 @@ export const completeStrangerTrip = (userId, tripId) => {
             io.to(`user:${pId}`).emit('trip:completed', { tripId: trip.id, status: 'COMPLETED' });
             io.to(`user:${pId}`).emit('trip:status', { tripId: trip.id, status: 'COMPLETED' });
           }
-        } catch (_) {}
+        } catch (_) { }
       }
     }
   }
@@ -1287,7 +1287,7 @@ export const updateStrangerTrip = async (userId, tripId, data) => {
         },
       });
     }
-  } catch (err) {}
+  } catch (err) { }
 
   return trip;
 };
@@ -1419,7 +1419,7 @@ export const joinStrangerTrip = async (userId, tripId, body = {}) => {
         },
       });
     }
-  } catch (err) {}
+  } catch (err) { }
 
   // Real-time Push & In-App Notification alert to host
   if (trip.hostId && trip.hostId !== userId) {
@@ -1461,7 +1461,7 @@ export const joinStrangerTrip = async (userId, tripId, body = {}) => {
         body: `${user?.displayName || 'A commuter'} requested ${seatsRequested} seat(s) on your trip to ${trip.destination}`,
         data: eventPayload,
       });
-    } catch (_) {}
+    } catch (_) { }
   }
 
   return {
@@ -1492,7 +1492,7 @@ export const cancelStrangerTripRequest = async (userId, tripId) => {
       where: { id: req.bookingId || req.id },
       data: { status: 'CANCELLED' },
     });
-  } catch (_) {}
+  } catch (_) { }
   return {
     success: true,
     status: 'cancelled',
@@ -1550,7 +1550,7 @@ export const respondToStrangerTripRequest = async (hostUserId, tripId, requestId
         where: { id: tripId },
         data: { availableSeats: trip.availableSeats },
       });
-    } catch (e) {}
+    } catch (e) { }
 
     // Dispatch real-time socket and push notification to passenger
     const targetPassengerId = req.passengerId || req.userId || req.id;
@@ -1584,7 +1584,7 @@ export const respondToStrangerTripRequest = async (hostUserId, tripId, requestId
             status: 'ACCEPTED',
           });
         }
-      } catch (_) {}
+      } catch (_) { }
     }
 
     return {
@@ -1610,21 +1610,21 @@ export const respondToStrangerTripRequest = async (hostUserId, tripId, requestId
         message: `${trip.hostName || 'The host'} couldn't take you to ${trip.destination || 'the destination'} this time.`,
         data: { tripId: trip.id, rideId: trip.id, bookingId: req.bookingId || req.id, route: '/stranger-mode' },
         sendPush: true,
-      }).catch(() => {});
+      }).catch(() => { });
       try {
         getIO()?.to(`user:${rejectedPassengerId}`).emit('trip:rejected', {
           tripId: trip.id,
           bookingId: req.bookingId || req.id,
           status: 'REJECTED',
         });
-      } catch (_) {}
+      } catch (_) { }
     }
     try {
       await prisma.booking.update({
         where: { id: req.bookingId || req.id },
         data: { status: 'REJECTED', rejectedAt: new Date() },
       });
-    } catch (e) {}
+    } catch (e) { }
 
     return {
       success: true,
@@ -1690,11 +1690,11 @@ export const getStrangerMeetups = async (query = {}, currentUserId = null) => {
     list = list.filter((m) => {
       const mCat = (m.category || '').toLowerCase();
       const inCat = cats.some((c) => mCat.includes(c) || c.includes(mCat)) ||
-                    catWords.some((w) => mCat.includes(w));
+        catWords.some((w) => mCat.includes(w));
       const inTags = Array.isArray(m.tags) && m.tags.some((t) => {
         const tLow = t.toLowerCase();
         return cats.some((c) => tLow.includes(c) || c.includes(tLow)) ||
-               catWords.some((w) => tLow.includes(w));
+          catWords.some((w) => tLow.includes(w));
       });
       const inTitle = catWords.some((w) => (m.title || '').toLowerCase().includes(w));
       return inCat || inTags || inTitle;
@@ -1703,9 +1703,9 @@ export const getStrangerMeetups = async (query = {}, currentUserId = null) => {
 
   // 2. Audience / Women-Only Filter
   const womenFilter = isWomenOnly === 'true' || isWomenOnly === true ||
-                      womenOnly === 'true' || womenOnly === true ||
-                      audienceType?.toLowerCase() === 'women only' ||
-                      audience?.toLowerCase() === 'women only';
+    womenOnly === 'true' || womenOnly === true ||
+    audienceType?.toLowerCase() === 'women only' ||
+    audience?.toLowerCase() === 'women only';
   if (womenFilter) {
     list = list.filter((m) => (m.audienceType || '').toLowerCase().includes('women'));
   } else if (audienceType && audienceType !== 'All' && audienceType !== 'all') {
@@ -1986,8 +1986,8 @@ export const formatStrangerPlan = (p, currentUserId = null, currentUserGender = 
   const count = members.length > 0 ? members.length : Number(p.joinedMembers || 1);
   const isJoined = Boolean(
     currentUserId &&
-      (joinedUserIds.includes(currentUserId) ||
-        members.some((m) => m.userId === currentUserId || m.id === currentUserId))
+    (joinedUserIds.includes(currentUserId) ||
+      members.some((m) => m.userId === currentUserId || m.id === currentUserId))
   );
   const isHost = Boolean(currentUserId && p.hostId === currentUserId);
   const availableSeats = Math.max(0, total - count);
@@ -2429,7 +2429,7 @@ export const joinStrangerPlan = async (userId, planId, body = {}) => {
         where: { id: userId },
         select: { id: true, displayName: true, username: true, avatarUrl: true, phone: true, gender: true },
       });
-    } catch {}
+    } catch { }
   }
 
   const effectiveUserId = userId || dbUser?.id || body.userId || `guest_${Date.now()}`;
@@ -2538,14 +2538,14 @@ export const joinStrangerPlan = async (userId, planId, body = {}) => {
       message: `${memberName} wants to join "${rawPlan.title}". Review the request.`,
       data: { planId: rawPlan.id, requestId: request.id, passengerId: effectiveUserId, route: '/stranger-mode' },
       sendPush: true,
-    }).catch(() => {});
+    }).catch(() => { });
     try {
       getIO().to(`user:${rawPlan.hostId}`).emit('plan:join_requested', {
         planId: rawPlan.id,
         request,
         pendingRequestsCount: formattedPlan.pendingRequestsCount,
       });
-    } catch {}
+    } catch { }
   }
 
   return {
@@ -2671,7 +2671,7 @@ export const respondToStrangerPlanRequest = async (hostUserId, planId, requestId
       : `${rawPlan.hostName || 'The host'} couldn't take you on "${rawPlan.title}" this time.`,
     data: { planId: rawPlan.id, requestId: req.id, route: '/stranger-mode' },
     sendPush: true,
-  }).catch(() => {});
+  }).catch(() => { });
 
   try {
     const io = getIO();
@@ -2681,7 +2681,7 @@ export const respondToStrangerPlanRequest = async (hostUserId, planId, requestId
       status: req.status,
     });
     if (isAccept) io.emit('plan:updated', formatStrangerPlan(rawPlan));
-  } catch {}
+  } catch { }
 
   return {
     success: true,
@@ -2736,7 +2736,7 @@ export const leaveStrangerPlan = async (userId, planId) => {
       plan: formattedPlan,
     });
     io.emit('plan:updated', formattedPlan);
-  } catch {}
+  } catch { }
 
   return {
     success: true,
@@ -4137,6 +4137,489 @@ const GLOBE_CITY_CATALOG = [
     ],
     avoidThis: ['Starting Kheerganga trek after 10 AM in winter'],
   },
+  {
+    id: 'ladakh',
+    name: 'Leh Ladakh',
+    region: 'india',
+    lat: 34.1526,
+    lon: 77.5771,
+    days: 6,
+    vibe: 'Mountains',
+    place: 'Ladakh',
+    emoji: '🏔️',
+    match: 95,
+    rating: 4.9,
+    stayPerNight: 1400,
+    foodPerDay: 650,
+    localPerDay: 900,
+    actPerDay: 600,
+    noRail: true,
+    seasonNote: 'Best May–Sep · High altitude',
+    tagline: 'Pangong Lake, Nubra dunes, Khardung La and Buddhist monasteries.',
+    highlights: [
+      'Pangong Tso shimmering high-altitude salt lake',
+      'Khardung La Pass (17,582 ft) drive',
+      'Nubra Valley double-humped camel sand dunes at Hunder',
+      'Thiksey & Hemis Monastery morning prayers',
+      'Shanti Stupa & Leh Palace sunset view',
+      'Magnetic Hill & Sangam (Indus-Zanskar confluence)',
+    ],
+    mustEat: ['Thukpa', 'Skyu', 'Butter Tea', 'Apricot Jam & Momos'],
+    proTips: [
+      'Rest the first 24 hours in Leh to acclimatise before crossing passes',
+      'Apply for Inner Line Permit online before heading to Nubra & Pangong',
+      'Carry BSNL/Airtel postpaid SIM — prepaid SIMs do not work in Ladakh',
+    ],
+    avoidThis: ['Rushing to Pangong on Day 1 without acclimatising'],
+  },
+  {
+    id: 'spiti',
+    name: 'Spiti Valley',
+    region: 'india',
+    lat: 32.2461,
+    lon: 78.0349,
+    days: 6,
+    vibe: 'Adventure',
+    place: 'Himachal Pradesh',
+    emoji: '☸️',
+    match: 92,
+    rating: 4.8,
+    stayPerNight: 1100,
+    foodPerDay: 550,
+    localPerDay: 850,
+    actPerDay: 450,
+    noRail: true,
+    seasonNote: 'Best Jun–Oct via Manali/Shimla',
+    tagline: 'Moonland mountains, Key Monastery and the world’s highest post office.',
+    highlights: [
+      'Key Monastery perched above the Spiti River',
+      'Hikkim — send a postcard from the world’s highest post office',
+      'Chandratal Moon Lake starlit camping',
+      'Langza Buddha statue & fossil valley',
+      'Komic — highest motorable village',
+      'Chicham Bridge & Dhankar Monastery cliff walk',
+    ],
+    mustEat: ['Tibetan Thukpa', 'Chhang Barley Brew', 'Sea Buckthorn Tea', 'Tingmo'],
+    proTips: [
+      'Take the Shimla–Kinnaur–Kaza route to acclimatise gradually, exit via Manali',
+      'Carry cash, power banks, and layered windproof jackets even in June',
+      'Book homestays in Kaza, Langza, or Tabo for authentic local hospitality',
+    ],
+    avoidThis: ['Driving Atal Tunnel–Kunzum Pass without checking BRO road status'],
+  },
+  {
+    id: 'corbett',
+    name: 'Jim Corbett',
+    region: 'india',
+    lat: 29.5300,
+    lon: 78.7747,
+    days: 3,
+    vibe: 'Wildlife',
+    place: 'Uttarakhand',
+    emoji: '🐯',
+    match: 89,
+    rating: 4.7,
+    stayPerNight: 1600,
+    foodPerDay: 600,
+    localPerDay: 450,
+    actPerDay: 1100,
+    seasonNote: 'Best Nov–Jun · Safari season',
+    tagline: 'India’s oldest tiger reserve with riverine forests and jungle lodges.',
+    highlights: [
+      'Dhikala or Bijrani Zone morning open-jeep tiger safari',
+      'Garjiya Devi Temple perched over the Kosi River',
+      'Corbett Falls & Jungle Heritage Trail',
+      'Jhirna Zone elephant & birding drive',
+      'Dhangarhi Museum wildlife history',
+      'Kosi River riverside sunset & bonfire',
+    ],
+    mustEat: ['Kumaoni Raita', 'Bhatt Ki Churkani', 'Aloo Ke Gutke', 'Bal Mithai'],
+    proTips: [
+      'Book official Corbett safari permits 45 days ahead on corbettonline.uk.gov.in',
+      'Morning 6 AM safaris offer the best tiger and elephant sightings',
+      'Dhikala zone closes mid-June to mid-Nov during monsoon',
+    ],
+    avoidThis: ['Buying unverified last-minute safari tickets from street agents'],
+  },
+  {
+    id: 'kodaikanal',
+    name: 'Kodaikanal',
+    region: 'india',
+    lat: 10.2381,
+    lon: 77.4892,
+    days: 3,
+    vibe: 'Mountains',
+    place: 'Tamil Nadu',
+    emoji: '🌲',
+    match: 90,
+    rating: 4.6,
+    stayPerNight: 1100,
+    foodPerDay: 500,
+    localPerDay: 350,
+    actPerDay: 350,
+    noRail: true,
+    seasonNote: 'Misty Princess of Hill Stations',
+    tagline: 'Star-shaped lake, shola pine forests and dramatic valley cliffs.',
+    highlights: [
+      'Coaker’s Walk cliffside morning mist stroll',
+      'Pillar Rocks & Guna Caves shola forest loop',
+      'Kodai Lake cycling & rowboat ride',
+      'Vattakanal Dolphin’s Nose cliff trek',
+      'Pine Forest & Moir Point viewpoints',
+      'Berijam Lake eco-forest permit drive',
+    ],
+    mustEat: ['Kodai Homemade Chocolates', 'Hot Filter Coffee', 'Kothu Parotta', 'Avocado Toast in Vattakanal'],
+    proTips: [
+      'Stay in Vattakanal if you want quiet misty valley cafes away from town',
+      'Visit Coaker’s Walk before 9 AM before clouds roll in',
+      'Carry a light raincoat — showers arrive unpredictably',
+    ],
+    avoidThis: ['Driving into town market during Sunday noon peak traffic'],
+  },
+  {
+    id: 'kaziranga',
+    name: 'Kaziranga',
+    region: 'india',
+    lat: 26.5775,
+    lon: 93.1711,
+    days: 3,
+    vibe: 'Wildlife',
+    place: 'Assam',
+    emoji: '🦏',
+    match: 91,
+    rating: 4.8,
+    stayPerNight: 1500,
+    foodPerDay: 550,
+    localPerDay: 450,
+    actPerDay: 950,
+    noRail: true,
+    seasonNote: 'Best Nov–Apr · Rhino sightings',
+    tagline: 'UNESCO grasslands home to two-thirds of the world’s one-horned rhinos.',
+    highlights: [
+      'Kohora (Central) Range jeep safari for one-horned rhinos',
+      'Bagori (Western) Range elephant-back sunrise safari',
+      'Kaziranga National Orchid & Biodiversity Park',
+      'Kakochang Waterfall & rubber/tea estates',
+      'Burapahar Range birdwatching & Hoolock gibbons',
+      'Assamese folk Bihu dance evening',
+    ],
+    mustEat: ['Assamese Khar & Masor Tenga', 'Duck Curry with Ash Gourd', 'Pitha', 'Assam Orthodox Tea'],
+    proTips: [
+      'Combine Central (Kohora) and Western (Bagori) ranges for highest wildlife density',
+      'Park closes May to October for Brahmaputra floods',
+      'Pair Kaziranga with Majuli or Shillong on a 6-day Northeast loop',
+    ],
+    avoidThis: ['Arriving without booking morning elephant safari slots in advance'],
+  },
+  {
+    id: 'puri',
+    name: 'Puri & Konark',
+    region: 'india',
+    lat: 19.8135,
+    lon: 85.8312,
+    days: 3,
+    vibe: 'Heritage',
+    place: 'Odisha',
+    emoji: '🛕',
+    match: 89,
+    rating: 4.7,
+    stayPerNight: 1050,
+    foodPerDay: 480,
+    localPerDay: 300,
+    actPerDay: 350,
+    seasonNote: 'Best Oct–Mar · Coastal heritage',
+    tagline: 'Jagannath Temple, Konark Sun Chariot and Chilika dolphin lagoon.',
+    highlights: [
+      'Konark Sun Temple — 13th-century stone chariot',
+      'Shree Jagannath Temple & Mahaprasad',
+      'Marine Drive coastal road & Chandrabhaga sunrise',
+      'Chilika Lake (Satapada) Irrawaddy dolphin boat trip',
+      'Raghurajpur Heritage Pattachitra Craft Village',
+      'Golden Beach (Blue Flag certified) evening walk',
+    ],
+    mustEat: ['Chhena Poda', 'Dalma & Kanika', 'Abhada Mahaprasad', 'Fresh Chilika Prawns'],
+    proTips: [
+      'Visit Konark Sun Temple at 6:30 AM for golden light and zero crowds',
+      'Hire a bicycle or scooter along the Puri–Konark Marine Drive',
+      'Check dress code & phone rules before entering Jagannath Temple',
+    ],
+    avoidThis: ['Midday walks on Konark sandstone without socks/footwear'],
+  },
+  {
+    id: 'khajuraho',
+    name: 'Khajuraho',
+    region: 'india',
+    lat: 24.8318,
+    lon: 79.9199,
+    days: 3,
+    vibe: 'Heritage',
+    place: 'Madhya Pradesh',
+    emoji: '🏛️',
+    match: 88,
+    rating: 4.7,
+    stayPerNight: 1100,
+    foodPerDay: 480,
+    localPerDay: 320,
+    actPerDay: 450,
+    seasonNote: 'Best Oct–Mar · UNESCO temples',
+    tagline: '10th-century sandstone temples, canyon waterfalls and Panna tigers.',
+    highlights: [
+      'Western Group of Temples (Kandariya Mahadeva)',
+      'Evening Light & Sound Show at Western Complex',
+      'Raneh Falls volcanic basalt canyon',
+      'Panna National Park morning tiger safari',
+      'Eastern & Jain Group of Temples',
+      'Old Khajuraho village cycling tour',
+    ],
+    mustEat: ['Bundelkhandi Thali', 'Sabudana Khichdi', 'Poha Jalebi', 'Mawa Bati'],
+    proTips: [
+      'Hire an ASI-approved audio guide or licensed guide to decode temple carvings',
+      'Combine Raneh Falls with a morning safari in Panna (25 km away)',
+      'Visit Western Temples right at sunrise opening (6 AM)',
+    ],
+    avoidThis: ['Skipping the Eastern & Jain temples — they are serene and free'],
+  },
+  {
+    id: 'mahabaleshwar',
+    name: 'Mahabaleshwar',
+    region: 'india',
+    lat: 17.9307,
+    lon: 73.6477,
+    days: 3,
+    vibe: 'Nature',
+    place: 'Maharashtra',
+    emoji: '🍓',
+    match: 89,
+    rating: 4.6,
+    stayPerNight: 1350,
+    foodPerDay: 550,
+    localPerDay: 350,
+    actPerDay: 300,
+    noRail: true,
+    seasonNote: 'Strawberries Nov–Mar · Mist Jul–Sep',
+    tagline: 'Sahyadri cliff viewpoints, strawberry farms and Panchgani plateaus.',
+    highlights: [
+      'Arthur’s Seat & Elephant’s Head cliff viewpoints',
+      'Mapro Garden fresh strawberry cream & wood-fired pizza',
+      'Panchgani Table Land Asia’s second-longest mountain plateau',
+      'Pratapgad Fort historic Maratha hill trek',
+      'Venna Lake sunrise boating',
+      'Lingmala Waterfall & Old Mahabaleshwar temples',
+    ],
+    mustEat: ['Fresh Strawberries with Cream', 'Corn Patties', 'Zunka Bhakri', 'Mulberry Crush'],
+    proTips: [
+      'Stay in Panchgani for quieter valley views and cooler evenings',
+      'Visit Arthur’s Seat at 8 AM before weekend tour buses arrive',
+      'Try fresh farm-picked strawberries from Dec to March',
+    ],
+    avoidThis: ['Long weekend afternoon jams on the Pune–Wai ghat road'],
+  },
+  {
+    id: 'araku',
+    name: 'Araku & Vizag',
+    region: 'india',
+    lat: 18.3273,
+    lon: 82.8775,
+    days: 3,
+    vibe: 'Nature',
+    place: 'Andhra Pradesh',
+    emoji: '☕',
+    match: 88,
+    rating: 4.6,
+    stayPerNight: 1050,
+    foodPerDay: 480,
+    localPerDay: 350,
+    actPerDay: 350,
+    seasonNote: 'Best Oct–Feb · Coffee valleys',
+    tagline: 'Scenic Vistadome train through 58 tunnels to coffee hills and caves.',
+    highlights: [
+      'Vizag–Araku Vistadome glass-roof train through Eastern Ghats',
+      'Borra Caves million-year-old limestone stalactites',
+      'Araku Tribal Museum & Organic Coffee Plantations',
+      'Katiki Waterfalls & Chaparai stream',
+      'Galikonda Viewpoint misty valley sunrise',
+      'RK Beach & Kailasagiri ropeway in Vizag',
+    ],
+    mustEat: ['Bamboo Chicken (Bongulo Chicken)', 'Araku Arabica Coffee', 'Pootharekulu', 'Andhra Fish Curry'],
+    proTips: [
+      'Book the morning Vistadome coach from Visakhapatnam well in advance',
+      'Try fresh roadside Bamboo Chicken near Borra Caves',
+      'Carry a light sweater for chilly Araku nights in winter',
+    ],
+    avoidThis: ['Returning the same evening in the dark on winding ghat roads'],
+  },
+  {
+    id: 'kanyakumari',
+    name: 'Kanyakumari',
+    region: 'india',
+    lat: 8.0883,
+    lon: 77.5385,
+    days: 3,
+    vibe: 'Spiritual',
+    place: 'Tamil Nadu',
+    emoji: '🌅',
+    match: 87,
+    rating: 4.6,
+    stayPerNight: 1000,
+    foodPerDay: 450,
+    localPerDay: 260,
+    actPerDay: 300,
+    seasonNote: 'Best Oct–Mar · 3-sea confluence',
+    tagline: 'India’s southern tip where three oceans meet at sunrise and sunset.',
+    highlights: [
+      'Vivekananda Rock Memorial ferry & meditation hall',
+      'Thiruvalluvar 133-ft stone statue & glass bridge',
+      'Triveni Sangam sunrise & Chitra Pournami moonrise',
+      'Padmanabhapuram Palace wooden architecture',
+      'Vattakottai Fort coastal stone ramparts',
+      'Bhagavathy Amman Temple & Sunset Viewpoint',
+    ],
+    mustEat: ['Nanjil Fish Curry', 'Nendran Banana Chips', 'Kothu Parotta', 'Filter Coffee'],
+    proTips: [
+      'Arrive at the Vivekananda ferry jetty by 7:30 AM to beat the 90-minute queue',
+      'Take a half-day trip to Padmanabhapuram Palace (closed Mondays)',
+      'Carry sunhat and sunglasses — coastal glare is strong',
+    ],
+    avoidThis: ['Visiting Padmanabhapuram Palace on a Monday (closed)'],
+  },
+  {
+    id: 'pushkar',
+    name: 'Pushkar',
+    region: 'india',
+    lat: 26.4897,
+    lon: 74.5511,
+    days: 3,
+    vibe: 'Spiritual',
+    place: 'Rajasthan',
+    emoji: '🐪',
+    match: 90,
+    rating: 4.7,
+    stayPerNight: 850,
+    foodPerDay: 450,
+    localPerDay: 220,
+    actPerDay: 300,
+    seasonNote: 'Best Oct–Mar · Sacred lake town',
+    tagline: '52 sacred marble ghats, rooftop cafes and sunset desert dunes.',
+    highlights: [
+      'Pushkar Lake 52 ghats & evening Maha Aarti',
+      'Jagatpita Brahma Temple — rare ancient shrine',
+      'Savitri Mata Temple sunrise hill trek or ropeway',
+      'Pushkar desert camel & jeep sunset safari',
+      'Colorful Sadar Bazaar silver & boho street shopping',
+      'Ajmer Sharif Dargah & Ana Sagar Lake (30 min away)',
+    ],
+    mustEat: ['Pushkar Malpua', 'Dal Baati Churma', 'Laffa & Falafel', 'Kesar Lassi'],
+    proTips: [
+      'Pushkar is strictly vegetarian and alcohol-free near the ghats — respect local norms',
+      'Take the early morning Savitri Temple hike for 360° Aravalli views',
+      'Stay near Varaha Ghat or Sunset Cafe lanes for walkable access',
+    ],
+    avoidThis: ['Taking photos of pilgrims bathing at the ghats without permission'],
+  },
+  {
+    id: 'tawang',
+    name: 'Tawang',
+    region: 'india',
+    lat: 27.5861,
+    lon: 91.8594,
+    days: 5,
+    vibe: 'Mountains',
+    place: 'Arunachal Pradesh',
+    emoji: '🏔️',
+    match: 92,
+    rating: 4.9,
+    stayPerNight: 1250,
+    foodPerDay: 550,
+    localPerDay: 800,
+    actPerDay: 450,
+    noRail: true,
+    seasonNote: 'Best Mar–Jun & Oct–Nov · Snow passes',
+    tagline: 'Sela Pass snow peaks, 400-year-old monastery and glacial lakes.',
+    highlights: [
+      'Tawang Monastery — India’s largest Buddhist monastery',
+      'Sela Pass (13,700 ft) & frozen Sela Lake',
+      'Madhuri Lake (Sangestar Tso) pine-stump glacial lake',
+      'Bum La Pass Indo-China border excursion',
+      'Nuranang (Jang) Waterfall cascading 100m',
+      'Tawang War Memorial evening sound show',
+    ],
+    mustEat: ['Zan Millet Porridge', 'Gyapa Khazi', 'Thukpa', 'Yak Cheese Momos'],
+    proTips: [
+      'Apply for Arunachal Inner Line Permit (ILP) online before leaving Guwahati',
+      'Break the journey with an overnight stop in Dirang or Bomdila to acclimatise',
+      'Book a local Sumo/Innova from Tawang for Bum La Pass border permit',
+    ],
+    avoidThis: ['Attempting Guwahati–Tawang in a single 15-hour car stretch'],
+  },
+  {
+    id: 'chikmagalur',
+    name: 'Chikmagalur',
+    region: 'india',
+    lat: 13.3161,
+    lon: 75.7720,
+    days: 3,
+    vibe: 'Nature',
+    place: 'Karnataka',
+    emoji: '🌿',
+    match: 90,
+    rating: 4.7,
+    stayPerNight: 1300,
+    foodPerDay: 520,
+    localPerDay: 380,
+    actPerDay: 400,
+    noRail: true,
+    seasonNote: 'Coffee estates & misty peaks',
+    tagline: 'Karnataka’s highest peak, estate homestays and hidden waterfalls.',
+    highlights: [
+      'Mullayanagiri Peak (6,330 ft) sunrise ridge trek',
+      'Baba Budangiri & Z Point misty shola grasslands',
+      'Hebbe Falls coffee-estate 4x4 jeep trail',
+      'Hirekolale Lake calm evening sunset',
+      'Belur & Halebidu Hoysala stone temples en route',
+      'Guided Arabica coffee estate & roasting walk',
+    ],
+    mustEat: ['Akki Rotti', 'Malnad Pandi Curry', 'Neer Dosa', 'Single-estate Chikmagalur Filter Coffee'],
+    proTips: [
+      'Stay in a working coffee estate homestay instead of town hotels',
+      'Start for Mullayanagiri before 6:30 AM to beat parking queues',
+      'Stop at Belur & Halebidu temples on the drive from Bengaluru',
+    ],
+    avoidThis: ['Driving a low-clearance hatchback up the Hebbe Falls jeep track'],
+  },
+  {
+    id: 'jodhpur',
+    name: 'Jodhpur',
+    region: 'india',
+    lat: 26.2389,
+    lon: 73.0243,
+    days: 3,
+    vibe: 'Heritage',
+    place: 'Rajasthan',
+    emoji: '🏰',
+    match: 91,
+    rating: 4.8,
+    stayPerNight: 1100,
+    foodPerDay: 520,
+    localPerDay: 280,
+    actPerDay: 450,
+    seasonNote: 'Best Oct–Mar · The Blue City',
+    tagline: 'Towering Mehrangarh Fort, blue-washed lanes and spicy street snacks.',
+    highlights: [
+      'Mehrangarh Fort & ramparts overlooking the Blue City',
+      'Navchowkiya & Brahmpuri Blue City heritage walk',
+      'Jaswant Thada white marble cenotaph',
+      'Toorji Ka Jhalra stepwell & rooftop cafes',
+      'Rao Jodha Desert Rock Park trail',
+      'Ghanta Ghar (Clock Tower) spice market',
+    ],
+    mustEat: ['Mirchi Bada at Janata Sweet Home', 'Makhaniya Lassi at Shri Mishrilal', 'Pyaaz Kachori', 'Mawa Kachori'],
+    proTips: [
+      'Use the Mehrangarh Fort audio guide — one of India’s best museum experiences',
+      'Walk the Blue City lanes between 7–9 AM for soft light and quiet alleys',
+      'Stay in a rooftop haveli near Stepwell Square for fort views at night',
+    ],
+    avoidThis: ['Skipping Toorji Ka Jhalra at dusk when the fort lights turn on'],
+  },
 ];
 
 const haversineKm = (lat1, lon1, lat2, lon2) => {
@@ -4150,126 +4633,167 @@ const haversineKm = (lat1, lon1, lat2, lon2) => {
   return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
 };
 
-const buildTransportOptions = (originName, distanceKm) => {
+const SAFAR_TIERS = {
+  hostel: { label: 'Hostel', room: 0.45, food: 0.8, act: 0.8, trainCls: 'Sleeper', trainRate: 0.6, busRate: 1.2, timeVal: 80 },
+  budget: { label: 'Budget', room: 1.0, food: 1.0, act: 1.0, trainCls: '3AC', trainRate: 1.6, busRate: 1.7, timeVal: 150 },
+  mid: { label: 'Mid-range', room: 2.3, food: 1.6, act: 1.3, trainCls: '2AC', trainRate: 2.3, busRate: 1.7, timeVal: 450 },
+  luxury: { label: 'Luxury', room: 5.5, food: 3.0, act: 1.8, trainCls: '1AC', trainRate: 3.8, busRate: 2.0, timeVal: 1500 },
+};
+
+const normalizeTier = (tier) => {
+  const key = String(tier || 'budget').trim().toLowerCase();
+  return SAFAR_TIERS[key] ? key : 'budget';
+};
+
+const buildTransportOptions = (
+  originName,
+  distanceKm,
+  { travelers = 2, tier = 'budget', island = false, noRail = false } = {}
+) => {
   const cfg = globePricingConfig;
   const mult = Number(cfg.peakMultiplier) || 1.0;
-  const busPrice = Math.round(
-    (distanceKm <= 450
-      ? cfg.busShortBase + distanceKm * cfg.busShortPerKm
-      : cfg.busLongBase + distanceKm * cfg.busLongPerKm) * mult
-  );
-  const trainPrice = Math.round(busPrice * cfg.trainMultiplier);
-  const roadPrice = Math.round((cfg.roadBase + distanceKm * cfg.roadPerKm) * mult);
-  const hrs = Math.max(2, Math.round(distanceKm / 48));
+  const tierKey = normalizeTier(tier);
+  const T = SAFAR_TIERS[tierKey];
+  const roadKm = Math.round(distanceKm * 1.25);
+  const n = Math.max(1, Number(travelers) || 2);
+  const cars = Math.ceil(n / 4);
 
-  const options = [
-    {
-      mode: 'Train · 3AC',
-      icon: '🚆',
-      detail: `${hrs} hrs one way · comfortable overnight or day train`,
-      price: trainPrice,
-      unit: 'return / person',
-    },
-    {
-      mode: 'Volvo AC bus',
-      icon: '🚌',
-      detail: `${hrs + 1} hrs one way · overnight buses run`,
-      price: busPrice,
-      unit: 'return / person',
-    },
-    {
-      mode: 'Road trip',
-      icon: '🚗',
-      detail: `${Math.max(2, hrs - 1)} hrs one way · fuel + tolls, 1 car split 2 ways`,
-      price: roadPrice,
-      unit: 'return / person',
-    },
-  ];
+  const options = [];
 
-  if (distanceKm > 750) {
-    const flightPrice = Math.round((cfg.flightBase + distanceKm * cfg.flightPerKm) * mult);
-    options.unshift({
+  if (island) {
+    const flightOneWay = Math.max(3800, 2200 + 3.1 * distanceKm);
+    const flightPrice = Math.round(flightOneWay * 2 * mult);
+    const flightHrs = Math.max(2, Math.round(distanceKm / 650));
+    options.push({
       mode: 'Flight · Economy',
       icon: '✈️',
-      detail: `${Math.max(1, Math.round(distanceKm / 650))} hr flight from ${originName}`,
+      detail: `${flightHrs} hr flight from ${originName} to Port Blair · ~${distanceKm} km`,
       price: flightPrice,
       unit: 'return / person',
+      hrs: flightHrs + 2,
+    });
+    return options;
+  }
+
+  if (distanceKm > 250) {
+    const flightOneWay = Math.max(2800, 1800 + 3 * distanceKm);
+    const flightPrice = Math.round(flightOneWay * 2 * mult);
+    const flightHrs = Math.max(1, Math.round(distanceKm / 650));
+    options.push({
+      mode: 'Flight · Economy',
+      icon: '✈️',
+      detail: `${flightHrs} hr flight from ${originName} · ~${distanceKm} km air`,
+      price: flightPrice,
+      unit: 'return / person',
+      hrs: flightHrs + 2,
+    });
+  }
+
+  const busPrice = Math.round(Math.max(300, T.busRate * roadKm) * 2 * mult);
+  const trainPrice = Math.round(Math.max(400, T.trainRate * roadKm) * 2 * mult);
+  const roadPrice = Math.round((((10 * roadKm * cars) / n) * 2) * mult);
+  const hrs = Math.max(2, Math.round(roadKm / 50));
+
+  if (!noRail && roadKm > 80) {
+    options.push({
+      mode: `Train · ${T.trainCls}`,
+      icon: '🚆',
+      detail: `${hrs} hrs one way · ~${roadKm} km · comfortable ${T.trainCls} journey`,
+      price: trainPrice,
+      unit: 'return / person',
+      hrs,
+    });
+  }
+
+  if (roadKm <= 1400 && roadKm > 40) {
+    options.push({
+      mode: tierKey === 'hostel' ? 'Sleeper bus' : 'Volvo AC bus',
+      icon: '🚌',
+      detail: `${hrs + 1} hrs one way · ~${roadKm} km · overnight buses run`,
+      price: busPrice,
+      unit: 'return / person',
+      hrs: hrs + 1,
+    });
+  }
+
+  if (roadKm <= 1600 && roadKm > 40) {
+    options.push({
+      mode: 'Road trip',
+      icon: '🚗',
+      detail: `${Math.max(2, hrs - 1)} hrs one way · ~${roadKm} km · ${cars} car${cars > 1 ? 's' : ''} split ${n} ways`,
+      price: roadPrice,
+      unit: 'return / person',
+      hrs: Math.max(2, hrs - 1),
+    });
+  }
+
+  if (options.length === 0) {
+    options.push({
+      mode: 'Train · 3AC',
+      icon: '🚆',
+      detail: `${hrs} hrs one way · ~${roadKm} km`,
+      price: trainPrice,
+      unit: 'return / person',
+      hrs,
     });
   }
 
   return options;
 };
 
-const buildStructuredPlan = ({ originName, city, days, primaryTransport }) => {
+const buildStructuredPlan = ({ originName, city, days, primaryTransport, distanceKm }) => {
   const hl = Array.isArray(city.highlights) ? city.highlights : [];
   const eat = Array.isArray(city.mustEat) ? city.mustEat : [];
+  const tips = Array.isArray(city.proTips) ? city.proTips : [];
   const plan = [];
 
   for (let d = 1; d <= days; d++) {
     if (d === 1) {
       const items = [
-        `${primaryTransport.icon} ${originName} → ${city.name} by ${primaryTransport.mode}`,
-        'Check in & freshen up',
+        `${primaryTransport.icon} ${originName} → ${city.name} (~${distanceKm} km · ${primaryTransport.mode})`,
+        '🏨 Check in, freshen up & grab a local coffee',
       ];
-      if (hl[0]) items.push(hl[0]);
+      if (hl[0]) items.push(`🌅 Afternoon: ${hl[0]}`);
       if (eat[0]) items.push(`🍽️ Dinner: try ${eat[0]}`);
       plan.push({ day: 1, title: 'Day 1 · Arrive & settle in', items });
     } else if (d === days) {
       const items = [];
-      if (hl[hl.length - 1]) items.push(hl[hl.length - 1]);
+      if (hl[hl.length - 1]) items.push(`🌄 Morning: ${hl[hl.length - 1]}`);
+      if (eat[eat.length - 1]) items.push(`☕ Brunch: ${eat[eat.length - 1]}`);
       items.push('🛍️ Souvenir shopping & checkout');
       items.push(`${primaryTransport.icon} Return to ${originName}`);
       plan.push({ day: d, title: `Day ${d} · Last morning & head home`, items });
     } else {
       const idx = (d - 2) * 2 + 1;
       const items = [];
-      if (hl[idx]) items.push(hl[idx]);
-      if (hl[idx + 1]) items.push(hl[idx + 1]);
-      if (eat[d - 1]) items.push(`🍽️ Must eat: ${eat[d - 1]}`);
-      if (items.length === 0) items.push(`Explore ${city.name} local spots`);
-      plan.push({ day: d, title: `Day ${d} · Explore`, items });
+      if (hl[idx]) items.push(`☀️ Morning: ${hl[idx]}`);
+      if (hl[idx + 1]) items.push(`🌇 Afternoon: ${hl[idx + 1]}`);
+      if (eat[d - 1]) items.push(`🍽️ Food stop: ${eat[d - 1]}`);
+      if (tips[d - 2]) items.push(`💡 Tip: ${tips[d - 2]}`);
+      if (items.length === 0) items.push(`🧭 Explore ${city.name} markets & viewpoints`);
+      plan.push({ day: d, title: `Day ${d} · Explore ${city.name}`, items });
     }
   }
   return plan;
 };
 
-const buildDynamicBudget = ({ city, distanceKm, days, travelers, livePrice, travelCost }) => {
+const buildDynamicBudget = ({ city, distanceKm, days, travelers, tier = 'budget', livePrice, travelCost }) => {
   const nights = Math.max(1, days - 1);
-  const stay = Math.round((city.stayPerNight || 1000) * nights);
-  const food = Math.round((city.foodPerDay || 550) * days);
-  const local = Math.round((city.localPerDay || 220) * days);
-  const activities = Math.round((city.actPerDay || 450) * days);
+  const n = Math.max(1, Number(travelers) || 2);
+  const tierKey = normalizeTier(tier);
+  const T = SAFAR_TIERS[tierKey];
 
-  if (livePrice && Number(livePrice) > 0) {
-    const total = Math.round(Number(livePrice));
-    const specs = [
-      { label: 'Travel', ratio: 0.14, color: '#F97316' },
-      { label: 'Stay', ratio: 0.30, color: '#3B82F6' },
-      { label: 'Food', ratio: 0.20, color: '#10B981' },
-      { label: 'Local transport', ratio: 0.08, color: '#06B6D4' },
-      { label: 'Activities', ratio: 0.23, color: '#A855F7' },
-      { label: 'Buffer (5%)', ratio: 0.05, color: '#64748B' },
-    ];
-    return {
-      pricePerPerson: total,
-      groupTotal: total * travelers,
-      youSave: Math.max(0, Math.round(total * 0.08)),
-      stayPerNight: Math.round((total * 0.30) / nights),
-      budgetNote: `${nights} nights · budget hotels · live trip pricing`,
-      budgetBreakdown: specs.map((s) => ({
-        label: s.label,
-        amount: Math.round(total * s.ratio),
-        ratio: s.ratio,
-        color: s.color,
-      })),
-    };
-  }
+  const rooms = tierKey === 'hostel' ? n : Math.ceil(n / 2);
+  const stay = Math.round((rooms * (city.stayPerNight || 1000) * T.room * nights) / n);
+  const food = Math.round((city.foodPerDay || 550) * T.food * days);
+  const local = Math.round(((city.localPerDay || 220) * Math.ceil(n / 4) * days) / n * (tierKey === 'luxury' ? 1.5 : 1));
+  const activities = Math.round((city.actPerDay || 450) * T.act * Math.max(1, days * 0.7));
 
   const subTotal = travelCost + stay + food + local + activities;
   const bufferRatio = Number(globePricingConfig.bufferRatio) || 0.05;
   const buffer = Math.round(subTotal * bufferRatio);
   const total = subTotal + buffer;
-  const benchmark = Math.round(total * 1.078);
+  const benchmark = Math.round(total * 1.085);
 
   const rawItems = [
     { label: 'Travel', amount: travelCost, color: '#F97316' },
@@ -4282,13 +4806,14 @@ const buildDynamicBudget = ({ city, distanceKm, days, travelers, livePrice, trav
 
   return {
     pricePerPerson: total,
-    groupTotal: total * travelers,
+    groupTotal: total * n,
     youSave: Math.max(250, benchmark - total),
     stayPerNight: Math.round(stay / nights),
-    budgetNote: `${nights} nights · budget hotels · smart 2026 estimate`,
+    budgetNote: `${nights} nights · ${T.label.toLowerCase()} stay · ${n} traveler${n > 1 ? 's' : ''} · ${distanceKm} km`,
+    liveTripPrice: livePrice && Number(livePrice) > 0 ? Math.round(Number(livePrice)) : null,
     budgetBreakdown: rawItems.map((item) => ({
       ...item,
-      ratio: Number((item.amount / total).toFixed(4)),
+      ratio: total > 0 ? Number((item.amount / total).toFixed(4)) : 0,
     })),
   };
 };
@@ -4362,6 +4887,31 @@ export const getGlobeWeather = async ({ lat, lon } = {}) => {
   }
 };
 
+const GLOBE_ORIGIN_CITIES = [
+  { id: 'delhi', name: 'Delhi', region: 'india', lat: 28.6139, lon: 77.2090, emoji: '📍', place: 'Delhi NCR' },
+  { id: 'mumbai', name: 'Mumbai', region: 'india', lat: 19.0760, lon: 72.8777, emoji: '📍', place: 'Maharashtra' },
+  { id: 'bengaluru', name: 'Bengaluru', region: 'india', lat: 12.9716, lon: 77.5946, emoji: '📍', place: 'Karnataka' },
+  { id: 'hyderabad', name: 'Hyderabad', region: 'india', lat: 17.3850, lon: 78.4867, emoji: '📍', place: 'Telangana' },
+  { id: 'chennai', name: 'Chennai', region: 'india', lat: 13.0827, lon: 80.2707, emoji: '📍', place: 'Tamil Nadu' },
+  { id: 'kolkata', name: 'Kolkata', region: 'india', lat: 22.5726, lon: 88.3639, emoji: '📍', place: 'West Bengal' },
+  { id: 'pune', name: 'Pune', region: 'india', lat: 18.5204, lon: 73.8567, emoji: '📍', place: 'Maharashtra' },
+  { id: 'ahmedabad', name: 'Ahmedabad', region: 'india', lat: 23.0225, lon: 72.5714, emoji: '📍', place: 'Gujarat' },
+  { id: 'jaipur', name: 'Jaipur', region: 'india', lat: 26.9124, lon: 75.7873, emoji: '📍', place: 'Rajasthan' },
+  { id: 'chandigarh', name: 'Chandigarh', region: 'india', lat: 30.7333, lon: 76.7794, emoji: '📍', place: 'Chandigarh' },
+  { id: 'lucknow', name: 'Lucknow', region: 'india', lat: 26.8467, lon: 80.9462, emoji: '📍', place: 'Uttar Pradesh' },
+  { id: 'kochi', name: 'Kochi', region: 'india', lat: 9.9312, lon: 76.2673, emoji: '📍', place: 'Kerala' },
+  { id: 'indore', name: 'Indore', region: 'india', lat: 22.7196, lon: 75.8577, emoji: '📍', place: 'Madhya Pradesh' },
+  { id: 'bhopal', name: 'Bhopal', region: 'india', lat: 23.2599, lon: 77.4126, emoji: '📍', place: 'Madhya Pradesh' },
+  { id: 'patna', name: 'Patna', region: 'india', lat: 25.5941, lon: 85.1376, emoji: '📍', place: 'Bihar' },
+  { id: 'guwahati', name: 'Guwahati', region: 'india', lat: 26.1445, lon: 91.7362, emoji: '📍', place: 'Assam' },
+  { id: 'nagpur', name: 'Nagpur', region: 'india', lat: 21.1458, lon: 79.0882, emoji: '📍', place: 'Maharashtra' },
+  { id: 'bhubaneswar', name: 'Bhubaneswar', region: 'india', lat: 20.2961, lon: 85.8245, emoji: '📍', place: 'Odisha' },
+  { id: 'surat', name: 'Surat', region: 'india', lat: 21.1702, lon: 72.8311, emoji: '📍', place: 'Gujarat' },
+  { id: 'coimbatore', name: 'Coimbatore', region: 'india', lat: 11.0168, lon: 76.9558, emoji: '📍', place: 'Tamil Nadu' },
+  { id: 'dehradun', name: 'Dehradun', region: 'india', lat: 30.3165, lon: 78.0322, emoji: '📍', place: 'Uttarakhand' },
+  { id: 'vizag', name: 'Visakhapatnam', region: 'india', lat: 17.6868, lon: 83.2185, emoji: '📍', place: 'Andhra Pradesh' },
+];
+
 export const getGlobeDestinations = async ({
   origin = 'delhi',
   region = 'all',
@@ -4369,6 +4919,8 @@ export const getGlobeDestinations = async ({
   lon,
   days,
   travelers = 2,
+  tier = 'budget',
+  transport = 'any',
   q,
   search,
   query,
@@ -4385,7 +4937,8 @@ export const getGlobeDestinations = async ({
 } = {}) => {
   const catalog = getActiveCatalog();
   const originKey = String(origin || 'delhi').trim().toLowerCase();
-  const catalogMatch = catalog.find(
+  const originPool = [...GLOBE_ORIGIN_CITIES, ...catalog];
+  const catalogMatch = originPool.find(
     (c) => c.id === originKey || c.name.toLowerCase() === originKey
   );
   const parsedLat = Number(lat);
@@ -4395,20 +4948,20 @@ export const getGlobeDestinations = async ({
 
   const originCity = catalogMatch
     ? {
-        ...catalogMatch,
-        ...(hasCoords ? { lat: parsedLat, lon: parsedLon } : {}),
-      }
+      ...catalogMatch,
+      ...(hasCoords ? { lat: parsedLat, lon: parsedLon } : {}),
+    }
     : hasCoords
       ? {
-          id: originKey,
-          name: String(origin || 'Current City'),
-          region: 'india',
-          lat: parsedLat,
-          lon: parsedLon,
-          emoji: '📍',
-          place: 'India',
-        }
-      : catalog[0] || GLOBE_CITY_CATALOG[0];
+        id: originKey,
+        name: String(origin || 'Current City'),
+        region: 'india',
+        lat: parsedLat,
+        lon: parsedLon,
+        emoji: '📍',
+        place: 'India',
+      }
+      : GLOBE_ORIGIN_CITIES[0];
 
   const liveTrips = Array.isArray(strangerTrips) ? strangerTrips : [];
   const livePlans = Array.isArray(strangerPlans) ? strangerPlans : [];
@@ -4437,16 +4990,32 @@ export const getGlobeDestinations = async ({
           ? Math.round(Number(firstTrip.pricePerPerson))
           : null;
 
-      const tripDays = Number(days) > 0 ? Number(days) : city.days;
+      const tripDays = Number(days) > 0 ? Math.max(2, Math.min(14, Number(days))) : city.days;
       const distanceKm = haversineKm(originCity.lat, originCity.lon, city.lat, city.lon);
-      const howToGetThere = buildTransportOptions(originCity.name, distanceKm);
-      const primaryTransport = howToGetThere.find((t) => t.mode.includes('Volvo')) || howToGetThere[0];
+      const tierKey = normalizeTier(tier);
+      const howToGetThere = buildTransportOptions(originCity.name, distanceKm, {
+        travelers: travelerCount,
+        tier: tierKey,
+        island: Boolean(city.island) || city.id === 'andaman',
+        noRail: Boolean(city.noRail),
+      });
+      const transportKey = String(transport || 'any').trim().toLowerCase();
+      const matchedTransport = transportKey !== 'any'
+        ? howToGetThere.find((t) => t.mode.toLowerCase().includes(transportKey))
+        : null;
+      const timeVal = SAFAR_TIERS[tierKey].timeVal;
+      const primaryTransport =
+        matchedTransport ||
+        howToGetThere.reduce((best, cur) =>
+          cur.price + (cur.hrs || 6) * timeVal <= best.price + (best.hrs || 6) * timeVal ? cur : best
+        );
 
       const budget = buildDynamicBudget({
         city,
         distanceKm,
         days: tripDays,
         travelers: travelerCount,
+        tier: tierKey,
         livePrice: explicitLivePrice,
         travelCost: primaryTransport.price,
       });
@@ -4456,6 +5025,7 @@ export const getGlobeDestinations = async ({
         city,
         days: tripDays,
         primaryTransport,
+        distanceKm,
       });
 
       return {
@@ -4595,7 +5165,7 @@ export const getGlobeDestinations = async ({
       emoji: originCity.emoji,
       place: originCity.place,
     },
-    origins: getActiveCatalog().filter((c) => c.region === 'india').slice(0, 7).map((c) => ({
+    origins: GLOBE_ORIGIN_CITIES.map((c) => ({
       id: c.id,
       name: c.name,
       lat: c.lat,
@@ -4719,6 +5289,8 @@ export const adminCreateGlobeDestination = async (payload = {}) => {
     actPerDay: Number(payload.actPerDay) || 450,
     seasonNote: String(payload.seasonNote || 'Pleasant weather'),
     tagline: String(payload.tagline || ''),
+    noRail: Boolean(payload.noRail),
+    island: Boolean(payload.island),
     highlights: Array.isArray(payload.highlights) ? payload.highlights : [],
     mustEat: Array.isArray(payload.mustEat) ? payload.mustEat : [],
     proTips: Array.isArray(payload.proTips) ? payload.proTips : [],
@@ -4749,6 +5321,8 @@ export const adminUpdateGlobeDestination = async (id, payload = {}) => {
     ...(payload.actPerDay !== undefined ? { actPerDay: Number(payload.actPerDay) } : {}),
     ...(payload.match !== undefined ? { match: Number(payload.match) } : {}),
     ...(payload.rating !== undefined ? { rating: Number(payload.rating) } : {}),
+    ...(payload.noRail !== undefined ? { noRail: Boolean(payload.noRail) } : {}),
+    ...(payload.island !== undefined ? { island: Boolean(payload.island) } : {}),
     ...(Array.isArray(payload.highlights) ? { highlights: payload.highlights } : {}),
     ...(Array.isArray(payload.mustEat) ? { mustEat: payload.mustEat } : {}),
     ...(Array.isArray(payload.proTips) ? { proTips: payload.proTips } : {}),
@@ -4812,6 +5386,8 @@ export const adminImportGlobeCatalog = async ({
           actPerDay: Number(d.actPerDay) || 450,
           seasonNote: String(d.seasonNote || 'Pleasant weather'),
           tagline: String(d.tagline || ''),
+          noRail: Boolean(d.noRail),
+          island: Boolean(d.island),
           highlights: Array.isArray(d.highlights) ? d.highlights.map(String) : [],
           mustEat: Array.isArray(d.mustEat) ? d.mustEat.map(String) : [],
           proTips: Array.isArray(d.proTips) ? d.proTips.map(String) : [],

@@ -12,6 +12,7 @@ const router = Router();
 router.use(authenticate);
 
 router.get('/slots', parkingController.listNearbySlots);
+router.get('/slots/:id/availability', parkingController.getSlotAvailability);
 router.get('/my-slots', parkingController.getMySlots);
 router.post('/slots', validate(createSlotSchema), parkingController.createSlot);
 router.put('/slots/:id', validate(updateSlotSchema), parkingController.updateSlot);
