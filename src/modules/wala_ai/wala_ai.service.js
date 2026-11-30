@@ -2,6 +2,7 @@ import { prisma } from '../../config/db.js';
 import { ApiError } from '../../utils/apiError.js';
 import * as parkingService from '../parking/parking.service.js';
 import * as userService from '../user/user.service.js';
+import * as riderService from '../rider/rider.service.js';
 import * as strangerService from '../stranger/stranger.service.js';
 import { geocodePlaceName, haversineDistanceKm } from '../../utils/polyline.js';
 import { analyzeMessage } from './wala_ai.nlu.js';
@@ -9,6 +10,29 @@ import { retrieveKnowledge } from './wala_ai.knowledge.js';
 
 // Simple per-user sliding-window rate limiter (30 requests / minute)
 const rateBuckets = new Map();
+const WALA_HISTORY_TTL_MS = 3 * 24 * 60 * 60 * 1000; // Auto-clear chat history after 3 days
+let lastPruneAt = 0;
+
+async function pruneExpiredWalaHistory(force = false) {
+  const now = Date.now();
+  if (!force && now - lastPruneAt < 60 * 60 * 1000) return;
+  lastPruneAt = now;
+  const cutoff = new Date(now - WALA_HISTORY_TTL_MS);
+  try {
+    await prisma.walaAiMessage.deleteMany({
+      where: { createdAt: { lt: cutoff } },
+    });
+    await prisma.walaAiSession.deleteMany({
+      where: { updatedAt: { lt: cutoff } },
+    });
+  } catch (err) {
+    console.warn('[WalaAI] Failed to prune expired history:', err.message);
+  }
+}
+
+setInterval(() => {
+  pruneExpiredWalaHistory(true);
+}, 6 * 60 * 60 * 1000).unref();
 const checkRateLimit = (userId) => {
   const now = Date.now();
   const windowMs = 60 * 1000;
@@ -425,6 +449,49 @@ async function executeConfirmedAction(userId, pendingAction) {
     };
   }
 
+  if (pendingAction.type === 'OFFER_RIDE') {
+    const driver = await prisma.driverProfile.findUnique({
+      where: { userId },
+      select: { verificationStatus: true, rejectedReason: true },
+    });
+    if (!driver || driver.verificationStatus !== 'APPROVED') {
+      const status = driver?.verificationStatus || 'NOT_APPLIED';
+      const kycRoute =
+        status === 'PENDING'
+          ? '/driver-verification-review'
+          : status === 'REJECTED'
+            ? '/driver-verification-rejected'
+            : '/driver-verification';
+      return {
+        reply:
+          status === 'PENDING'
+            ? 'Your **Driver KYC** is still **under review**. You can publish rides once it is approved.'
+            : status === 'REJECTED'
+              ? `Your **Driver KYC** was rejected${driver?.rejectedReason ? ` (${driver.rejectedReason})` : ''}. Please re-submit your Driving License & selfie before offering a ride.`
+              : 'Please complete **Driver KYC** (Driving License + selfie) before offering a ride.',
+        cards: [],
+        actions: [{ label: status === 'PENDING' ? 'View KYC Status' : 'Complete Driver KYC', route: kycRoute, primary: true }],
+      };
+    }
+
+    const ride = await riderService.offerRide(userId, {
+      origin: pendingAction.origin,
+      destination: pendingAction.destination,
+      mode: pendingAction.mode || 'carpool',
+      seats: pendingAction.seats || 2,
+      pricePerSeat: pendingAction.pricePerSeat || 80,
+      departureAt: pendingAction.departureAt || new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    });
+    return {
+      reply: `Ride published! 🎉 **${pendingAction.origin} → ${pendingAction.destination}** is now live (${pendingAction.seats} seat(s) • ₹${pendingAction.pricePerSeat}/seat).`,
+      cards: [],
+      actions: [
+        { label: 'My Offered Rides', route: '/my-rides', primary: true },
+        { label: 'View Ride', route: '/ride-details', routeExtra: { rideId: ride?.id } },
+      ],
+    };
+  }
+
   if (pendingAction.type === 'CANCEL_RIDE_BOOKING') {
     const booking = await prisma.booking.findUnique({
       where: { id: pendingAction.bookingId },
@@ -462,7 +529,46 @@ async function executeConfirmedAction(userId, pendingAction) {
 }
 
 async function buildTripPlanReply({ destination, origin, lat, lng, days, people, budget }) {
+  const d = days || 3;
+  const ppl = people || 2;
+
   if (!destination) {
+    try {
+      const globeRes = await strangerService.getGlobeDestinations({
+        origin: origin || (lat && lng ? 'current' : 'hyderabad'),
+        lat,
+        lon: lng,
+        region: 'india',
+        days: d,
+        travelers: ppl,
+        maxBudget: budget || undefined,
+        sort: budget ? 'cheapest' : 'best_match',
+      });
+      const picks = (globeRes?.destinations || []).slice(0, 4);
+      if (picks.length > 0) {
+        const list = picks
+          .map(
+            (c) =>
+              `- ${c.emoji} **${c.name}** (${c.place}) — **₹${c.pricePerPerson.toLocaleString('en-IN')}/person** • ${c.distanceKm} km • *${c.tagline}*`
+          )
+          .join('\n');
+        return {
+          reply:
+            `### 🌍 Top ${d}-Day Trip Ideas from ${globeRes.origin.name}${budget ? ` under ₹${budget.toLocaleString('en-IN')}` : ''} (${ppl} Traveller${ppl > 1 ? 's' : ''})\n\n` +
+            `${list}\n\nTap any destination below for a full day-by-day itinerary & cost breakdown!`,
+          suggestions: [
+            ...picks.slice(0, 3).map((c) => `Plan ${d}-day ${c.name} trip`),
+            'Open Trip Budget Planner',
+          ],
+          actions: [
+            { label: 'Trip Budget Planner', route: '/stranger-globe', primary: true },
+            { label: 'Open Stranger Mode', route: '/stranger-mode' },
+          ],
+        };
+      }
+    } catch (err) {
+      console.warn('[WalaAI] Top trip ideas lookup fallback:', err.message);
+    }
     return {
       reply: 'Where would you like to travel? Tell me the destination (and optional days, people, and budget).',
       suggestions: ['Plan a 3-day Manali trip under ₹15,000', 'Weekend trip to Goa for 4 friends'],
@@ -472,8 +578,6 @@ async function buildTripPlanReply({ destination, origin, lat, lng, days, people,
       ],
     };
   }
-  const d = days || 3;
-  const ppl = people || 2;
 
   try {
     const globeRes = await strangerService.getGlobeDestinations({
@@ -560,6 +664,7 @@ async function buildTripPlanReply({ destination, origin, lat, lng, days, people,
 
 export const handleChat = async (userId, { sessionId, message, lat, lng, preferredLanguage, confirmAction }) => {
   checkRateLimit(userId);
+  await pruneExpiredWalaHistory();
 
   const session = await getOrCreateSession(userId, sessionId);
   const prevCtx =
@@ -713,16 +818,140 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, preferr
       { label: 'Add Parking Slot', route: '/parking/add' },
     ];
     suggestions = ['Bike parking', 'Car parking', 'My parking bookings'];
+  } else if (primaryIntent === 'CHECK_KYC_STATUS') {
+    const driver = await prisma.driverProfile.findUnique({
+      where: { userId },
+      select: {
+        verificationStatus: true,
+        rejectedReason: true,
+        licenseNumber: true,
+        updatedAt: true,
+        _count: { select: { vehicles: true } },
+      },
+    });
+    const status = driver?.verificationStatus || 'NOT_APPLIED';
+    const vCount = driver?._count?.vehicles || 0;
+    if (status === 'APPROVED') {
+      reply =
+        `✅ Your **Driver KYC is Approved**!\n` +
+        `• **Registered Vehicles:** ${vCount}\n\n` +
+        `You're all set to offer carpool or bikepool rides.`;
+      actions = [
+        { label: 'Offer a Ride', route: 'wala_offer_ride_sheet', primary: true },
+        { label: 'Open Profile', route: '/profile' },
+      ];
+      suggestions = ['Offer ride from Madhapur to Hitech City', 'Show my rides'];
+    } else if (status === 'PENDING') {
+      reply =
+        `⏳ Your **Driver KYC is Under Review**.\n\n` +
+        `Our verification team is reviewing your Driving License & selfie. You’ll be notified as soon as it’s approved.`;
+      actions = [
+        { label: 'View KYC Status', route: '/driver-verification-review', primary: true },
+        { label: 'Open Profile', route: '/profile' },
+      ];
+      suggestions = ['Find a ride', 'Book nearby parking'];
+    } else if (status === 'REJECTED') {
+      const reason = driver?.rejectedReason?.trim() || 'Document or live selfie clarity issue — please upload a clear Driving License and live selfie.';
+      reply =
+        `❌ Your **Driver KYC was Rejected**.\n\n` +
+        `• **Reason:** ${reason}\n\n` +
+        `Please re-submit clear documents, or check **Profile** → Help & Support if you need assistance.`;
+      actions = [
+        { label: 'Re-submit Driver KYC', route: '/driver-verification-rejected', primary: true },
+        { label: 'Open Profile', route: '/profile' },
+      ];
+      suggestions = ['Find a ride', 'Book nearby parking'];
+    } else {
+      reply =
+        `🪪 You haven’t submitted **Driver KYC** yet.\n\n` +
+        `Upload your **Driving License** and **live selfie** to get verified and start offering rides.`;
+      actions = [
+        { label: 'Complete Driver KYC', route: '/driver-verification', primary: true },
+        { label: 'Open Profile', route: '/profile' },
+      ];
+      suggestions = ['Find a ride', 'Book nearby parking'];
+    }
   } else if (primaryIntent === 'OFFER_RIDE_HELP') {
-    reply =
-      'To offer a ride and earn on your commute:\n\n' +
-      '1. Complete **Driver KYC** (Driving License + selfie) in **Profile** if not verified yet.\n' +
-      '2. Register your **Car or Bike** under Profile → Vehicles.\n' +
-      '3. Tap **Offer a Ride** below to publish your route, seats & fare.';
-    actions = [
-      { label: 'Offer a Ride', route: '/offer-ride', primary: true },
-      { label: 'Open Profile', route: '/profile' },
-    ];
+    const driver = await prisma.driverProfile.findUnique({
+      where: { userId },
+      select: { verificationStatus: true, rejectedReason: true },
+    });
+    const kycStatus = driver?.verificationStatus || 'NOT_APPLIED';
+    if (kycStatus !== 'APPROVED') {
+      const kycRoute =
+        kycStatus === 'PENDING'
+          ? '/driver-verification-review'
+          : kycStatus === 'REJECTED'
+            ? '/driver-verification-rejected'
+            : '/driver-verification';
+      reply =
+        kycStatus === 'PENDING'
+          ? 'Your **Driver KYC** is currently **under review**. Once approved, you can publish rides right here in Wala AI!'
+          : kycStatus === 'REJECTED'
+            ? `Your **Driver KYC** was rejected${driver?.rejectedReason ? ` (${driver.rejectedReason})` : ''}. Please re-submit your Driving License & selfie before offering a ride.`
+            : 'To offer a ride and earn on your commute, please complete **Driver KYC** (Driving License + selfie) first.';
+      actions = [
+        { label: kycStatus === 'PENDING' ? 'View KYC Status' : 'Complete Driver KYC', route: kycRoute, primary: true },
+        { label: 'Open Profile', route: '/profile' },
+      ];
+      suggestions = ['Find a ride', 'Book nearby parking'];
+    } else {
+      const pickup = nlu.entities.origin;
+      const drop = nlu.entities.destination;
+      const seats = mergedCtx.people || 2;
+      const mode = mergedCtx.mode === 'bike' ? 'bikepool' : 'carpool';
+      if (!pickup || !drop) {
+        reply =
+          'Your Driver KYC is verified ✅! Let’s publish your ride step-by-step:\n\n' +
+          'Tell me your **Pickup & Drop** (for example: *"Offer ride from Madhapur to Hitech City for 2 seats"*), or tap **Enter Offer Ride Details** below.';
+        actions = [
+          { label: 'Enter Offer Ride Details', route: 'wala_offer_ride_sheet', primary: true },
+          { label: 'Full Offer Ride Form', route: '/offer-ride' },
+        ];
+        suggestions = [
+          'Offer ride from Madhapur to Hitech City',
+          'Offer bike ride from Gachibowli to Airport',
+          'Offer carpool to Secunderabad for 3 seats',
+        ];
+      } else {
+        const fareEst = await estimatePickupDropFare({ origin: pickup, destination: drop, seats });
+        const suggestedPrice =
+          mergedCtx.budget ||
+          (mode === 'bikepool' ? fareEst?.bikePerSeat : fareEst?.carPerSeat) ||
+          80;
+        const depDate = new Date(
+          Date.now() + (nlu.entities.dateHint === 'tomorrow' ? 24 * 60 * 60 * 1000 : 60 * 60 * 1000)
+        );
+        const depLabel = depDate.toLocaleString('en-IN', {
+          day: 'numeric',
+          month: 'short',
+          hour: 'numeric',
+          minute: '2-digit',
+          timeZone: 'Asia/Kolkata',
+        });
+        pendingAction = {
+          type: 'OFFER_RIDE',
+          origin: pickup,
+          destination: drop,
+          mode,
+          seats,
+          pricePerSeat: suggestedPrice,
+          departureAt: depDate.toISOString(),
+        };
+        requiresConfirmation = true;
+        reply =
+          `Ready to publish your **${mode === 'bikepool' ? '🏍️ Bikepool' : '🚗 Carpool'}** ride:\n\n` +
+          `• **Route:** ${pickup} → ${drop}${fareEst ? ` (~${fareEst.roadKm} km)` : ''}\n` +
+          `• **Seats:** ${seats} • **Fare:** ₹${suggestedPrice}/seat\n` +
+          `• **Departure:** ${depLabel}\n\n` +
+          `Tap **Publish Ride** to go live, or edit details below.`;
+        actions = [
+          { label: 'Publish Ride', confirmAction: pendingAction, primary: true },
+          { label: 'Edit Details', route: 'wala_offer_ride_sheet' },
+        ];
+        suggestions = ['Yes, publish it', 'Cancel'];
+      }
+    }
   } else if (primaryIntent === 'HOW_ARE_YOU' || primaryIntent === 'GREETING' || primaryIntent === 'THANKS') {
     reply = localizedSmallTalk(primaryIntent, effectiveLang);
     actions = [
@@ -974,10 +1203,12 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, preferr
 };
 
 export const getHistory = async (userId, sessionId) => {
+  await pruneExpiredWalaHistory();
+  const cutoff = new Date(Date.now() - WALA_HISTORY_TTL_MS);
   const session = sessionId
-    ? await prisma.walaAiSession.findFirst({ where: { id: sessionId, userId } })
+    ? await prisma.walaAiSession.findFirst({ where: { id: sessionId, userId, updatedAt: { gte: cutoff } } })
     : await prisma.walaAiSession.findFirst({
-        where: { userId },
+        where: { userId, updatedAt: { gte: cutoff } },
         orderBy: { updatedAt: 'desc' },
       });
 

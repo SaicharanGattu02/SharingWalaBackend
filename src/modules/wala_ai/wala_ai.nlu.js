@@ -79,6 +79,57 @@ const TYPO_MAP = {
   bandi: 'bike',
   gaadi: 'car',
   gadi: 'car',
+  cab: 'car',
+  taxi: 'car',
+  auto: 'bike',
+  scooty: 'bike',
+  scooter: 'bike',
+  two_wheeler: 'bike',
+  drop: 'drop',
+  drp: 'drop',
+  pikup: 'pickup',
+  pckup: 'pickup',
+  pick: 'pickup',
+  resrv: 'reserve',
+  reserv: 'reserve',
+  slot: 'parking',
+  slott: 'parking',
+  veldham: 'go',
+  chalo: 'go',
+  chal: 'go',
+  poda: 'go',
+  plz: 'please',
+  pls: 'please',
+  asap: 'today',
+  mrng: 'morning',
+  evng: 'evening',
+  nyt: 'night',
+  hyd: 'hyderabad',
+  blr: 'bengaluru',
+  banglore: 'bengaluru',
+  del: 'delhi',
+  bom: 'mumbai',
+  maa: 'chennai',
+  sec: 'secunderabad',
+  airprt: 'airport',
+  rgia: 'airport',
+  itinarary: 'itinerary',
+  itinry: 'itinerary',
+  itnry: 'itinerary',
+  vacay: 'vacation',
+  vacaton: 'vacation',
+  wknd: 'weekend',
+  budgt: 'budget',
+  bgt: 'budget',
+  ladak: 'ladakh',
+  kashmr: 'kashmir',
+  darjiling: 'darjeeling',
+  rishkesh: 'rishikesh',
+  kodai: 'kodaikanal',
+  mahabaleswar: 'mahabaleshwar',
+  andman: 'andaman',
+  pondichery: 'pondicherry',
+  pondi: 'pondicherry',
 };
 
 // Domain dictionary for automatic Levenshtein typo correction
@@ -186,7 +237,9 @@ function parseBudget(norm) {
 
 function parseDays(norm) {
   const m = norm.match(/(\d+)\s*(?:day|days|night|nights|d)\b/);
-  return m ? Math.min(30, Math.max(1, parseInt(m[1], 10))) : null;
+  if (m) return Math.min(30, Math.max(1, parseInt(m[1], 10)));
+  if (/\bweekend\b/.test(norm)) return 2;
+  return null;
 }
 
 function parsePeople(norm) {
@@ -194,6 +247,9 @@ function parsePeople(norm) {
   if (frnds) return Math.min(10, parseInt(frnds[1], 10) + 1);
   const ppl = norm.match(/(\d+)\s*(?:people|person|persons|guest|guests|seat|seats|members|pax)\b/);
   if (ppl) return Math.min(10, Math.max(1, parseInt(ppl[1], 10)));
+  if (/\bsolo\b/.test(norm)) return 1;
+  if (/\bcouple\b/.test(norm)) return 2;
+  if (/\bfamily\b/.test(norm)) return 4;
   return null;
 }
 
@@ -221,7 +277,7 @@ function parseFromTo(rawNorm) {
   const bareXtoY = rawNorm.match(/^([a-z0-9\s]{2,30}?)\s+to\s+([a-z0-9\s]{2,30}?)(?:\s+(?:today|tomorrow|next|under|for|by|on|in|with|\d)|$)/);
   if (bareXtoY) {
     const left = bareXtoY[1].trim();
-    const stopwords = ['want', 'need', 'i need', 'book', 'find', 'show', 'ride', 'bike', 'car', 'go', 'looking', 'search'];
+    const stopwords = ['want', 'need', 'i need', 'book', 'find', 'show', 'ride', 'bike', 'car', 'go', 'looking', 'search', 'trip', 'getaway', 'vacation', 'plan', 'itinerary', 'weekend', 'solo', 'couple', 'family'];
     if (!stopwords.some((sw) => left === sw || left.endsWith(` ${sw}`))) {
       return { origin: left, destination: bareXtoY[2].trim() };
     }
@@ -253,25 +309,32 @@ export function analyzeMessage(message, prevContext = {}) {
   const isThanks = /\b(thanks|thank you|dhanyavad|shukriya)\b/.test(norm);
 
   const intents = [];
-  const hasStranger = /\b(stranger|strangers|meetup|meetups|reel|reels|group trip|solo|buddy)\b/.test(norm);
+  const hasStranger = /\b(stranger|strangers|meetup|meetups|reel|reels|group trip|solo|buddy|companion)\b/.test(norm);
   const hasPostStranger = hasStranger && /\b(post|create|add|host|start|organize)\b/.test(norm);
-  const hasBudgetPlanner = /\b(trip budget planner|budget planner|globe planner|weather)\b/.test(norm);
-  const hasParking = /\b(parking|park|slot|garage)\b/.test(norm);
+  const hasBudgetPlanner = /\b(trip budget planner|budget planner|globe planner|weather|budget trip)\b/.test(norm);
+  const hasParking = /\b(parking|park|slot|slots|garage|valet|spot)\b/.test(norm);
   const hasAddParking = hasParking && /\b(add|list|offer|post|create|host|rent|my space)\b/.test(norm);
-  const hasCancel = /\b(cancel)\b/.test(norm);
-  const hasMyBookings = /\b(my booking|my bookings|my ride|my rides|my parking|not showing|booking status|show booking|bookings)\b/.test(norm);
+  const hasCancel = /\b(cancel|abort|drop booking|remove booking)\b/.test(norm);
+  const hasMyBookings = /\b(my booking|my bookings|my ride|my rides|my parking|not showing|booking status|show booking|bookings|booking history|upcoming ride)\b/.test(norm);
   const hasPlanTrip =
-    (/\b(plan|itinerary|trip|days|day|vacation|holiday|visit)\b/.test(norm) && !/\b(ride|parking|stranger|strangers)\b/.test(norm)) ||
-    (KNOWN_DESTINATIONS.some((d) => norm.includes(d)) && /\b(day|days|friends|budget|under|trip|plan)\b/.test(norm));
-  const hasOfferRide = /\b(offer ride|host ride|publish ride|add ride|post ride|become host|driver kyc)\b/.test(norm);
+    (/\b(plan|itinerary|trip|trips|days|day|vacation|holiday|visit|weekend|getaway|explore|suggest)\b/.test(norm) &&
+      !/\b(ride|parking|stranger|strangers)\b/.test(norm)) ||
+    (KNOWN_DESTINATIONS.some((d) => norm.includes(d)) &&
+      /\b(day|days|friends|budget|under|trip|plan|solo|couple|family|weekend)\b/.test(norm)) ||
+    Boolean(parseBudget(norm) && /\b(where|suggest|places|destinations|trip|travel)\b/.test(norm));
+  const hasKycCheck =
+    /\b(kyc|license|licence|driving license|verification|verified|rejected|rejection|approved)\b/.test(norm) &&
+    !/\b(offer ride|offer a ride|publish ride)\b/.test(norm);
+  const hasOfferRide = /\b(offer ride|offer a ride|offer bike|offer car|offer carpool|offer bikepool|host ride|publish ride|add ride|post ride|become host|share my car|share my bike)\b/.test(norm);
   const hasHowTo = /\b(how|help|explain|what is|where|support|issue|problem|sos|safety|contact)\b/.test(norm);
+  const hasBookAction = /\b(book|booking|reserve|request seat|need ride|want ride|take me)\b/.test(norm);
   const hasRideSearch =
-    (/\b(ride|rides|carpool|bikepool|bike|car|seat|go to|commute|travel|pickup|drop)\b/.test(norm) &&
+    (/\b(ride|rides|carpool|bikepool|bike|car|seat|seats|go to|commute|travel|pickup|drop|drop me|pick me)\b/.test(norm) &&
       !hasParking &&
       !hasOfferRide &&
       !hasStranger) ||
+    (hasBookAction && !hasParking && !hasStranger && !hasMyBookings && !hasCancel) ||
     Boolean(parseFromTo(norm).origin && parseFromTo(norm).destination);
-  const hasBookAction = /\b(book|reserve|request seat)\b/.test(norm);
 
   if (prevContext.pendingAction && (isAffirmative || isNegative)) {
     intents.push(isAffirmative ? 'CONFIRM_PENDING' : 'DECLINE_PENDING');
@@ -286,12 +349,14 @@ export function analyzeMessage(message, prevContext = {}) {
     else if (hasParking) intents.push('SEARCH_PARKING');
 
     if (hasMyBookings && !hasCancel) intents.push('MY_BOOKINGS');
+    if (hasKycCheck) intents.push('CHECK_KYC_STATUS');
     if (hasOfferRide) intents.push('OFFER_RIDE_HELP');
     if (hasBudgetPlanner) intents.push('TRIP_BUDGET_PLANNER');
     else if (hasPlanTrip) intents.push('PLAN_TRIP');
-    if (hasRideSearch) intents.push('SEARCH_RIDES');
-    if (hasBookAction && !hasParking && !hasRideSearch && prevContext.selectedRideId) {
+    if (hasBookAction && !hasParking && !hasStranger && prevContext.selectedRideId && !parseFromTo(norm).destination && !parseFromTo(norm).origin && !/\b(ride|bike|car|new|another)\b/.test(norm)) {
       intents.push('PREPARE_BOOK_RIDE');
+    } else if (hasRideSearch) {
+      intents.push('SEARCH_RIDES');
     }
 
     if (intents.length === 0) {
