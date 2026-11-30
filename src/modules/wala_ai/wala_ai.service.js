@@ -818,6 +818,68 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, preferr
       { label: 'Add Parking Slot', route: '/parking/add' },
     ];
     suggestions = ['Bike parking', 'Car parking', 'My parking bookings'];
+  } else if (primaryIntent === 'SAFETY_SOS') {
+    reply =
+      '🚨 **Safety & Emergency Help**\n\n' +
+      '• During any active ride, tap the **SOS** button on the Live Trip screen to alert your emergency contacts & SharingWala Safety Team with your live GPS.\n' +
+      '• You can also manage your **Emergency Contacts** in **Profile**.';
+    actions = [
+      { label: 'Open Active Ride', route: '/active-ride', primary: true },
+      { label: 'Open Profile', route: '/profile' },
+    ];
+    suggestions = ['Open my active ride', 'Show my bookings'];
+  } else if (primaryIntent === 'SWITCH_ROLE') {
+    const wantsRider = /\b(rider|driver|host)\b/.test(nlu.normalized);
+    const wantsPassenger = /\b(passenger|user)\b/.test(nlu.normalized);
+    const targetRider = wantsRider ? true : wantsPassenger ? false : activeRole !== 'RIDER';
+    reply = targetRider
+      ? 'Tap below to switch to **Rider Mode** so you can offer rides, manage vehicles & check KYC.'
+      : 'Tap below to switch to **Passenger Mode** so you can search & book rides, parking, or plan trips.';
+    actions = [
+      {
+        label: targetRider ? 'Switch to Rider Mode' : 'Switch to Passenger Mode',
+        route: targetRider ? 'wala_switch_to_rider' : 'wala_switch_to_passenger',
+        primary: true,
+      },
+    ];
+    suggestions = targetRider
+      ? ['Check my KYC status', 'Offer a ride']
+      : ['Find a ride', 'Book nearby parking'];
+  } else if (primaryIntent === 'LIVE_TRIP_HELP') {
+    const activeBooking = await prisma.booking.findFirst({
+      where: {
+        passengerId: userId,
+        status: { in: ['ACCEPTED'] },
+        ride: { status: { in: ['PUBLISHED', 'IN_PROGRESS'] } },
+      },
+      include: {
+        ride: { select: { id: true, startLocationName: true, endLocationName: true, status: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    const activeHosted = await prisma.ride.findFirst({
+      where: { driver: { userId }, status: { in: ['IN_PROGRESS', 'PUBLISHED'] } },
+      select: { id: true, startLocationName: true, endLocationName: true, status: true },
+      orderBy: { departureAt: 'asc' },
+    });
+    const trip = activeBooking?.ride || activeHosted;
+    if (trip) {
+      reply =
+        `📍 **Active Trip Found:** **${trip.startLocationName} → ${trip.endLocationName}**\n` +
+        `• **Status:** ${trip.status === 'IN_PROGRESS' ? 'In Progress (Live)' : 'Upcoming'}\n\n` +
+        `Tap **Open Live Trip** below to view real-time vehicle tracking & route.`;
+      actions = [
+        { label: 'Open Live Trip', route: '/active-ride', primary: true },
+        { label: 'My Rides', route: '/my-rides' },
+      ];
+    } else {
+      reply = 'You have no active or ongoing trip right now. Search for a ride or check **My Rides**!';
+      actions = [
+        { label: 'Search Rides', route: '/search', primary: true },
+        { label: 'My Rides', route: '/my-rides' },
+      ];
+    }
+    suggestions = ['Show my bookings', 'Find a ride'];
   } else if (primaryIntent === 'CHECK_KYC_STATUS') {
     const driver = await prisma.driverProfile.findUnique({
       where: { userId },
@@ -913,7 +975,7 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, preferr
         if (!pickup || !drop) {
           reply =
             'Your Driver KYC is verified ✅! Let’s publish your ride step-by-step:\n\n' +
-            'Tell me your **Pickup & Drop** (for example: *"Offer ride from Madhapur to Hitech City for 2 seats"*), or tap **Enter Offer Ride Details** below.';
+            'Tell me your **Pickup & Drop** (for example: **"Offer ride from Madhapur to Hitech City for 2 seats"**), or tap **Enter Offer Ride Details** below.';
           actions = [
             { label: 'Enter Offer Ride Details', route: 'wala_offer_ride_sheet', primary: true },
             { label: 'My Offered Rides', route: '/my-rides' },
@@ -1055,7 +1117,7 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, preferr
           (cards.length > 0 ? `\n\nప్రస్తుతం **${cards.length}** లైవ్ రైడ్‌లు ఉన్నాయి:` : '');
       } else {
         reply =
-          `Sure! Tell me your **Pickup** and **Drop** locations (for example: *"Madhapur to Hitech City"*), or tap **Enter Pickup & Drop** below.` +
+          `Sure! Tell me your **Pickup** and **Drop** locations (for example: **"Madhapur to Hitech City"**), or tap **Enter Pickup & Drop** below.` +
           (cards.length > 0 ? `\n\nHere are **${cards.length}** live ${modeLabel}ride(s) available right now:` : '');
       }
       if (cards[0]?.confirmAction) {
@@ -1064,9 +1126,6 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, preferr
       actions = [
         { label: 'Enter Pickup & Drop', route: 'wala_pickup_drop_sheet', primary: true },
         { label: 'Open Search Rides', route: '/search' },
-        ...(activeRole === 'RIDER'
-          ? [{ label: 'Offer a Ride', route: 'wala_offer_ride_sheet' }]
-          : [{ label: 'Switch to Rider Mode', route: 'wala_switch_to_rider' }]),
       ];
       suggestions = [
         'Madhapur to Hitech City',
@@ -1108,15 +1167,12 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, preferr
         }
       } else {
         reply = effectiveLang === 'hi'
-          ? `अभी कोई लाइव राइड उपलब्ध नहीं है। आप नई राइड ऑफर कर सकते हैं या सर्च कर सकते हैं:${estSummary}`
-          : `No live rides published for **${pickup ? `${pickup} → ${drop}` : drop}** right now.${estSummary}\n\nYou can **Search Rides** or **Offer a Ride** to publish this route.`;
+          ? `अभी कोई लाइव राइड उपलब्ध नहीं है। आप नीचे से पिकअप व ड्रॉप बदल सकते हैं या राइड्स सर्च कर सकते हैं:${estSummary}`
+          : `No live rides published for **${pickup ? `${pickup} → ${drop}` : drop}** right now.${estSummary}\n\nTap **Change Pickup & Drop** or **Open Search Rides** to check nearby routes.`;
       }
       actions = [
         { label: 'Change Pickup & Drop', route: 'wala_pickup_drop_sheet', primary: cards.length === 0 },
         { label: 'Open Search Rides', route: '/search', primary: cards.length > 0 },
-        ...(activeRole === 'RIDER'
-          ? [{ label: 'Offer a Ride', route: 'wala_offer_ride_sheet' }]
-          : [{ label: 'Switch to Rider Mode', route: 'wala_switch_to_rider' }]),
       ];
       suggestions = ['Show only bike rides', 'Show my bookings', 'Find parking'];
     }

@@ -130,6 +130,25 @@ const TYPO_MAP = {
   andman: 'andaman',
   pondichery: 'pondicherry',
   pondi: 'pondicherry',
+  swich: 'switch',
+  swch: 'switch',
+  profil: 'profile',
+  profl: 'profile',
+  drivr: 'driver',
+  ridr: 'rider',
+  pasenger: 'passenger',
+  passngr: 'passenger',
+  trck: 'track',
+  trak: 'track',
+  liv: 'live',
+  emrgncy: 'emergency',
+  rejet: 'rejected',
+  rejct: 'rejected',
+  aprov: 'approved',
+  aprv: 'approved',
+  pendng: 'pending',
+  ern: 'earn',
+  erning: 'earn',
 };
 
 // Domain dictionary for automatic Levenshtein typo correction
@@ -318,10 +337,13 @@ export function analyzeMessage(message, prevContext = {}) {
   const hasMyBookings = /\b(my booking|my bookings|my ride|my rides|my parking|not showing|booking status|show booking|bookings|booking history|upcoming ride)\b/.test(norm);
   const hasPlanTrip =
     (/\b(plan|itinerary|trip|trips|days|day|vacation|holiday|visit|weekend|getaway|explore|suggest)\b/.test(norm) &&
-      !/\b(ride|parking|stranger|strangers)\b/.test(norm)) ||
+      !/\b(ride|parking|stranger|strangers|live trip|track)\b/.test(norm)) ||
     (KNOWN_DESTINATIONS.some((d) => norm.includes(d)) &&
       /\b(day|days|friends|budget|under|trip|plan|solo|couple|family|weekend)\b/.test(norm)) ||
     Boolean(parseBudget(norm) && /\b(where|suggest|places|destinations|trip|travel)\b/.test(norm));
+  const hasSwitchRole = /\b(switch to rider|switch to driver|switch to passenger|switch to user|switch profile|change profile|rider mode|driver mode|passenger mode|user mode)\b/.test(norm);
+  const hasSafetySos = /\b(sos|emergency|panic|unsafe|police|accident)\b/.test(norm);
+  const hasLiveTrip = /\b(live trip|track ride|track my ride|track driver|where is my ride|active ride|ongoing ride)\b/.test(norm);
   const hasKycCheck =
     /\b(kyc|license|licence|driving license|verification|verified|rejected|rejection|approved)\b/.test(norm) &&
     !/\b(offer ride|offer a ride|publish ride)\b/.test(norm);
@@ -349,8 +371,12 @@ export function analyzeMessage(message, prevContext = {}) {
     else if (hasParking) intents.push('SEARCH_PARKING');
 
     if (hasMyBookings && !hasCancel) intents.push('MY_BOOKINGS');
+    if (hasSafetySos) intents.push('SAFETY_SOS');
+    if (hasSwitchRole) intents.push('SWITCH_ROLE');
+    if (hasLiveTrip) intents.push('LIVE_TRIP_HELP');
     if (hasKycCheck) intents.push('CHECK_KYC_STATUS');
     if (hasOfferRide) intents.push('OFFER_RIDE_HELP');
+    if (hasMyBookings && !hasCancel && !hasLiveTrip) intents.push('MY_BOOKINGS');
     if (hasBudgetPlanner) intents.push('TRIP_BUDGET_PLANNER');
     else if (hasPlanTrip) intents.push('PLAN_TRIP');
     if (hasBookAction && !hasParking && !hasStranger && prevContext.selectedRideId && !parseFromTo(norm).destination && !parseFromTo(norm).origin && !/\b(ride|bike|car|new|another)\b/.test(norm)) {
