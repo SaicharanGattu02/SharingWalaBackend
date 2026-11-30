@@ -17,6 +17,7 @@ router.post('/call-ended', chatController.reportCallEnded);
 
 router.use(authenticate); // All subsequent chat routes require valid JWT
 
+router.get('/call/ice-servers', chatController.getCallIceServers);
 router.post('/call/initiate', chatController.initiateCall);
 router.post('/call/end', chatController.reportCallEnded);
 router.get('/conversations', chatController.getMyConversations);

@@ -4,7 +4,7 @@ import { ApiResponse } from '../../utils/apiResponse.js';
 import { env } from '../../config/env.js';
 import { prisma } from '../../config/db.js';
 import { getIO } from '../../config/socket.js';
-import { endSessionBetween } from './call.session.js';
+import { getIceServers } from '../../config/turn.js';
 import * as chatService from './chat.service.js';
 import * as privacy from './chat.privacy.service.js';
 
@@ -43,8 +43,7 @@ export const sendMessage = asyncHandler(async (req, res) => {
   res.status(201).json(new ApiResponse(201, message, 'Message sent successfully'));
 });
 
-import { isUserOnline, getUserLastSeen, notifyCallRinging, initiateCallSession, resolveTargetUsers } from './chat.socket.js';
-import { sendCallEndedPush } from '../../config/firebase.js';
+import { isUserOnline, getUserLastSeen, notifyCallRinging, initiateCallSession, resolveTargetUsers, dispatchCallEnded, dispatchCallRejected } from './chat.socket.js';
 
 /**
  * These two endpoints are called from the phone's push handler while the app
@@ -65,35 +64,30 @@ const resolveCallActorId = (req) => {
 };
 
 export const reportCallRinging = asyncHandler(async (req, res) => {
-  const { callerId, conversationId } = req.body;
+  const { callerId, conversationId, callId } = req.body;
   const receiverId = resolveCallActorId(req);
   if (!receiverId || !callerId) {
     return res.status(401).json(new ApiResponse(401, { success: false }, 'Invalid call ringing report'));
   }
 
   // fromSocket: false — the app is still closed, it can't take replayed signals yet.
-  await notifyCallRinging({ callerId, receiverId, conversationId, fromSocket: false });
+  await notifyCallRinging({ callerId, receiverId, conversationId, callId, fromSocket: false });
   res.status(200).json(new ApiResponse(200, { success: true }, 'Call ringing dispatched'));
 });
 
 export const reportCallRejected = asyncHandler(async (req, res) => {
-  const { callerId, reason = 'DECLINED' } = req.body;
+  const { callerId, reason = 'DECLINED', callId } = req.body;
   const receiverId = resolveCallActorId(req);
   if (!receiverId || !callerId) {
     return res.status(401).json(new ApiResponse(401, { success: false }, 'Invalid call rejection report'));
   }
 
-  endSessionBetween(receiverId, callerId);
-  try {
-    getIO().to(`user:${callerId}`).emit('call:rejected', { receiverId, reason });
-  } catch (err) {
-    console.warn('⚠️ [Call] Failed to emit call:rejected:', err.message);
-  }
+  dispatchCallRejected({ receiverId, targetId: callerId, reason, callId });
   res.status(200).json(new ApiResponse(200, { success: true }, 'Call rejection dispatched'));
 });
 
 export const reportCallEnded = asyncHandler(async (req, res) => {
-  const { toUserId, targetUserId, callerId, conversationId, reason = 'HUNG_UP' } = req.body;
+  const { toUserId, targetUserId, callerId, conversationId, reason = 'HUNG_UP', callId } = req.body;
   const actorId = resolveCallActorId(req);
   const rawTarget = toUserId || targetUserId || callerId || conversationId;
   if (!actorId || !rawTarget) {
@@ -103,35 +97,25 @@ export const reportCallEnded = asyncHandler(async (req, res) => {
   const targets = await resolveTargetUsers(rawTarget, conversationId || null, actorId);
   const targetId = targets[0] || rawTarget;
 
-  endSessionBetween(actorId, targetId);
-  // Calls from actorId that started at or before this server time are over.
-  const endedAt = Date.now();
-  try {
-    getIO().to(`user:${targetId}`).emit('call:ended', {
-      byUserId: actorId,
-      reason,
-      endedAt,
-    });
-  } catch (err) {
-    console.warn('⚠️ [Call] Failed to emit call:ended:', err.message);
-  }
-  sendCallEndedPush({
-    recipientUserId: targetId,
-    callerId: actorId,
-    endedAt,
-  }).catch(() => {});
+  dispatchCallEnded({ actorId, targetId, reason, callId });
 
   res.status(200).json(new ApiResponse(200, { success: true }, 'Call end dispatched'));
 });
 
+export const getCallIceServers = asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'no-store'); // contains this user's TURN password
+  res.status(200).json(new ApiResponse(200, getIceServers(req.user.id), 'ICE servers'));
+});
+
 export const initiateCall = asyncHandler(async (req, res) => {
-  const { toUserId, conversationId, callType } = req.body;
+  const { toUserId, conversationId, callType, callId } = req.body;
   const result = await initiateCallSession({
     callerId: req.user.id,
     callerUser: req.user,
     toUserId,
     conversationId,
     callType,
+    callId,
   });
   res.status(200).json(new ApiResponse(200, result, 'Call initiated'));
 });

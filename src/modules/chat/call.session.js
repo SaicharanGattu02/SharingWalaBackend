@@ -23,6 +23,28 @@ const sessionsByCallee = new Map();
 
 const now = () => Date.now();
 
+// callId -> time it ended. A late copy of a finished call (e.g. its REST
+// initiation arriving after the caller already cancelled) must not ring.
+const overCalls = new Map();
+const OVER_TTL_MS = 2 * 60 * 1000;
+
+export const markCallOver = (callId) => {
+  if (!callId) return;
+  const cutoff = now() - OVER_TTL_MS;
+  for (const [id, at] of overCalls) {
+    if (at >= cutoff) break; // insertion order = oldest first
+    overCalls.delete(id);
+  }
+  overCalls.delete(callId);
+  overCalls.set(callId, now());
+};
+
+export const isCallOver = (callId) =>
+  Boolean(callId && overCalls.has(callId) && now() - overCalls.get(callId) < OVER_TTL_MS);
+
+/** Apps that predate call ids send none: those match any call of the pair. */
+const sameCall = (session, callId) => !callId || !session.callId || session.callId === callId;
+
 const isExpired = (session) =>
   !session.accepted && now() - session.createdAt > RING_TTL_MS;
 
@@ -40,8 +62,12 @@ export const getSessionForCallee = (calleeId) => {
  * Returns true if this exact call (same caller → same callee) is already
  * ringing, i.e. the second of the socket + REST initiations.
  */
-export const isDuplicateInitiation = (callerId, calleeId) => {
+export const isDuplicateInitiation = (callerId, calleeId, clientCallId) => {
   const session = getSessionForCallee(calleeId);
+  if (clientCallId && session?.callerId === callerId) {
+    // The app names its calls: same id = second copy, other id = a redial.
+    return session.callId === clientCallId;
+  }
   return Boolean(
     session &&
       session.callerId === callerId &&
@@ -55,6 +81,7 @@ export const startSession = ({ callerId, calleeId, payload }) => {
   const session = {
     callerId,
     calleeId,
+    callId: payload?.callId || null,
     payload,
     createdAt: now(),
     accepted: false,
@@ -95,9 +122,10 @@ export const markCalleeReady = (calleeId, callerId) => {
   return signals;
 };
 
-export const markAccepted = (calleeId, callerId) => {
+export const markAccepted = (calleeId, callerId, callId) => {
   const session = getSessionForCallee(calleeId);
   if (!session || (callerId && session.callerId !== callerId)) return [];
+  if (!sameCall(session, callId)) return [];
   session.accepted = true;
   if (session.expiryTimer) clearTimeout(session.expiryTimer);
   session.expiryTimer = null;
@@ -117,14 +145,29 @@ export function endSession(calleeId) {
   return session;
 }
 
-/** End whichever call these two users share, regardless of who is caller. */
-export const endSessionBetween = (userA, userB) => {
+const findSessionBetween = (userA, userB) => {
   const a = sessionsByCallee.get(userA);
-  if (a && (!userB || a.callerId === userB)) return endSession(userA);
+  if (a && (!userB || a.callerId === userB)) return a;
   const b = userB ? sessionsByCallee.get(userB) : null;
-  if (b && b.callerId === userA) return endSession(userB);
-  return null;
+  return b && b.callerId === userA ? b : null;
 };
+
+/**
+ * End the call these two users share, regardless of who is caller. With a
+ * callId only that exact call is ended, so a late reject/end of an older call
+ * can't end a newer one.
+ */
+export const endSessionBetween = (userA, userB, callId) => {
+  markCallOver(callId);
+  const session = findSessionBetween(userA, userB);
+  if (!session || !sameCall(session, callId)) return null;
+  markCallOver(session.callId);
+  return endSession(session.calleeId);
+};
+
+/** The id of the call these two users share right now, if any. */
+export const currentCallIdBetween = (userA, userB) =>
+  findSessionBetween(userA, userB)?.callId || null;
 
 /** Ringing (not yet answered) calls placed by this user. */
 export const getUnansweredOutgoingSessions = (callerId) =>

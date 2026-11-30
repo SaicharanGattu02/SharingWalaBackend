@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import jwt from 'jsonwebtoken';
 import { prisma } from '../../config/db.js';
 import { env } from '../../config/env.js';
@@ -11,14 +12,15 @@ import {
   markUserDelivered,
 } from './chat.presence.js';
 import { hasBlocked, recipientsWhoBlocked, unhideConversationFor } from './chat.privacy.service.js';
-import { sendIncomingCallPush, sendCallEndedPush, registerUserFcmToken } from '../../config/firebase.js';
+import { sendIncomingCallPush, sendCallEndedPush, sendVoipCallEnded, registerUserFcmToken } from '../../config/firebase.js';
 import { createNotification } from '../notification/notification.service.js';
 import {
   bufferSignalIfNeeded,
-  endSession,
+  currentCallIdBetween,
   endSessionBetween,
   getSessionForCallee,
   getUnansweredOutgoingSessions,
+  isCallOver,
   isDuplicateInitiation,
   markAccepted,
   markCalleeReady,
@@ -32,6 +34,59 @@ const CALLER_OFFLINE_GRACE_MS = 15 * 1000;
 const REDELIVER_INCOMING_WITHIN_MS = 45 * 1000;
 /** Re-send the call push if the receiver's phone hasn't reported ringing yet. */
 const PUSH_RETRY_DELAYS_MS = [6 * 1000, 15 * 1000];
+
+const UUID_PATTERN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const cleanCallId = (value) =>
+  typeof value === 'string' && UUID_PATTERN.test(value) ? value.toLowerCase() : undefined;
+
+/**
+ * One place that ends a call for the other person (socket, REST, and the
+ * caller-went-offline timer). Every event names the call it belongs to.
+ */
+export const dispatchCallEnded = ({ actorId, targetId, reason, callId: rawCallId }) => {
+  const callId = cleanCallId(rawCallId);
+  const ended = endSessionBetween(actorId, targetId, callId);
+  const otherCallId = currentCallIdBetween(actorId, targetId);
+  // A newer call is already running between them: this hang-up is stale, so it
+  // must not carry an endedAt that would also cover the newer call.
+  const superseded = Boolean(callId && otherCallId && otherCallId !== callId);
+  const endedAt = Date.now();
+  const endedCallId = callId || ended?.callId || undefined;
+  try {
+    getIO().to(`user:${targetId}`).emit('call:ended', {
+      byUserId: actorId,
+      reason,
+      ...(endedCallId ? { callId: endedCallId } : {}),
+      ...(superseded ? {} : { endedAt }),
+    });
+  } catch (err) {
+    console.warn('⚠️ [Call] Failed to emit call:ended:', err.message);
+  }
+  if (!superseded) {
+    sendCallEndedPush({ recipientUserId: targetId, callerId: actorId, endedAt, callId: endedCallId }).catch(() => {});
+  }
+  // A killed iPhone that is still ringing only hears us over VoIP.
+  if (ended && ended.calleeId === targetId && !ended.accepted) {
+    sendVoipCallEnded({ recipientUserId: targetId, callerId: actorId, callId: ended.callId, endedAt }).catch(() => {});
+  }
+};
+
+/** Receiver declined / busy: end that call and tell the caller which one. */
+export const dispatchCallRejected = ({ receiverId, targetId, reason, callId: rawCallId }) => {
+  const callId = cleanCallId(rawCallId);
+  // A BUSY reject comes from a receiver on another call: only end the session
+  // if it is for this caller (endSessionBetween checks that).
+  endSessionBetween(receiverId, targetId, callId);
+  try {
+    getIO().to(`user:${targetId}`).emit('call:rejected', {
+      receiverId,
+      reason,
+      ...(callId ? { callId } : {}),
+    });
+  } catch (err) {
+    console.warn('⚠️ [Call] Failed to emit call:rejected:', err.message);
+  }
+};
 
 /** Replay WebRTC signals the callee missed while its app was waking up. */
 const replaySignals = (io, calleeId, callerId, signals) => {
@@ -49,8 +104,10 @@ export { isUserOnline, getUserLastSeen };
  *   event). False for the REST call made by the push handler while the app is
  *   still closed — in that case the app can't receive replayed signals yet.
  */
-export const notifyCallRinging = async ({ callerId, receiverId, conversationId, fromSocket = false }) => {
+export const notifyCallRinging = async ({ callerId, receiverId, conversationId, callId: rawCallId, fromSocket = false }) => {
   if (!callerId) return;
+  const callId = cleanCallId(rawCallId);
+  if (isCallOver(callId)) return; // late report for a finished call
   let targetId = callerId;
   try {
     const dp = await prisma.driverProfile.findUnique({
@@ -70,6 +127,7 @@ export const notifyCallRinging = async ({ callerId, receiverId, conversationId, 
     io.to(`user:${targetId}`).emit('call:ringing', {
       receiverId,
       conversationId,
+      ...(callId ? { callId } : {}),
       timestamp: new Date().toISOString(),
     });
   } catch (err) {
@@ -173,13 +231,20 @@ export const initiateCallSession = async ({
   toUserId,
   conversationId,
   callType = 'AUDIO',
+  callId,
 }) => {
+  const clientCallId = cleanCallId(callId);
+  if (isCallOver(clientCallId)) {
+    console.log(`📞 [Call] Ignoring late initiation of finished call ${clientCallId}`);
+    return { success: true, targets: [], payload: null };
+  }
   const targets = await resolveTargetUsers(toUserId, conversationId, callerId);
   if (targets.length === 0 && toUserId) {
     targets.push(toUserId.trim());
   }
 
   const payload = {
+    callId: clientCallId || randomUUID(),
     callerId,
     callerName: callerUser?.displayName || callerUser?.username || 'Caller',
     callerAvatar: callerUser?.avatarUrl,
@@ -207,13 +272,16 @@ export const initiateCallSession = async ({
     }
   }
 
+  // Cancelled while we were looking things up above.
+  if (isCallOver(clientCallId)) return { success: true, targets: [], payload: null };
+
   targets.forEach((targetId) => {
     if (blockedTargets.has(targetId)) {
       console.log(`📞 [Call] Not ringing ${targetId}: blocked`);
       return;
     }
     // The app starts every call over both socket and REST; ring only once.
-    if (isDuplicateInitiation(callerId, targetId)) {
+    if (isDuplicateInitiation(callerId, targetId, clientCallId)) {
       console.log(`📞 [Call] Ignoring duplicate initiation ${callerId} ➔ ${targetId}`);
       return;
     }
@@ -236,6 +304,7 @@ export const initiateCallSession = async ({
         callType: payload.callType,
         conversationId: payload.conversationId,
         callStartedAt: payload.callStartedAt,
+        callId: payload.callId,
         attempt,
       }).catch((err) => console.error('FCM call push error:', err));
     sendPush(1);
@@ -638,7 +707,7 @@ export const registerChatSocketHandlers = (io, socket) => {
   });
 
   // 7. VoIP 1-to-1 Calling Events (User ID to User ID & Conversation Room)
-  socket.on('call:initiate', async ({ toUserId, callType = 'AUDIO', conversationId }) => {
+  socket.on('call:initiate', async ({ toUserId, callType = 'AUDIO', conversationId, callId }) => {
     if (!toUserId && !conversationId) return;
     await initiateCallSession({
       callerId: userId,
@@ -646,6 +715,7 @@ export const registerChatSocketHandlers = (io, socket) => {
       toUserId,
       conversationId,
       callType,
+      callId,
     });
   });
 
@@ -655,24 +725,30 @@ export const registerChatSocketHandlers = (io, socket) => {
     }
   });
 
-  socket.on('call:ringing', async ({ callerId, conversationId }) => {
+  socket.on('call:ringing', async ({ callerId, conversationId, callId }) => {
     if (!callerId) return;
-    await notifyCallRinging({ callerId, receiverId: userId, conversationId, fromSocket: true });
+    await notifyCallRinging({ callerId, receiverId: userId, conversationId, callId, fromSocket: true });
   });
 
-  socket.on('call:accept', async ({ callerId }) => {
+  socket.on('call:accept', async ({ callerId, callId: rawCallId }) => {
     if (!callerId) return;
+    const callId = cleanCallId(rawCallId);
     const targets = await resolveTargetUsers(callerId, null, userId);
     const targetId = targets[0] || callerId;
     console.log(`📞 [Socket] call:accept from ${userId} to caller ${targetId}`);
+    if (isCallOver(callId)) {
+      // The caller hung up just before Answer was tapped.
+      io.to(`user:${userId}`).emit('call:ended', { byUserId: targetId, reason: 'CANCELLED', callId });
+      return;
+    }
     // Deliver any offer/ICE the receiver has not seen yet before telling the caller.
-    replaySignals(io, userId, targetId, markAccepted(userId, targetId));
+    replaySignals(io, userId, targetId, markAccepted(userId, targetId, callId));
 
     // One shared "call connected" moment for BOTH phones, so caller and
     // receiver show exactly the same call duration (WhatsApp-style). Each app
     // anchors its timer to this server instant instead of its own clock.
     const connectedAt = Date.now();
-    const timing = { connectedAt, serverNow: Date.now() };
+    const timing = { connectedAt, serverNow: Date.now(), ...(callId ? { callId } : {}) };
     io.to(`user:${targetId}`).emit('call:accepted', {
       receiverId: userId,
       receiverName: socket.user.displayName || socket.user.username,
@@ -684,18 +760,12 @@ export const registerChatSocketHandlers = (io, socket) => {
     });
   });
 
-  socket.on('call:reject', async ({ callerId, reason = 'DECLINED' }) => {
+  socket.on('call:reject', async ({ callerId, reason = 'DECLINED', callId }) => {
     if (!callerId) return;
     const targets = await resolveTargetUsers(callerId, null, userId);
     const targetId = targets[0] || callerId;
     console.log(`📞 [Socket] call:reject from ${userId} to caller ${targetId} (reason: ${reason})`);
-    // A BUSY reject comes from a receiver on another call: only end the session
-    // if it is for this caller (endSessionBetween checks that).
-    endSessionBetween(userId, targetId);
-    io.to(`user:${targetId}`).emit('call:rejected', {
-      receiverId: userId,
-      reason,
-    });
+    dispatchCallRejected({ receiverId: userId, targetId, reason, callId });
   });
 
   socket.on('call:missed', async ({ toUserId, callType = 'AUDIO', conversationId }) => {
@@ -779,6 +849,7 @@ export const registerChatSocketHandlers = (io, socket) => {
           senderId: userId,
           senderName: socketPayload.senderName,
           route: '/chat-conversation',
+          callEvent: 'MISSED_CALL', // the app plays its missed-call sound
         },
         sendPush: true,
       }).catch((e) => console.warn('Failed to dispatch missed call notification:', e.message));
@@ -799,25 +870,11 @@ export const registerChatSocketHandlers = (io, socket) => {
     });
   });
 
-  socket.on('call:end', async ({ toUserId, reason = 'HUNG_UP' }) => {
+  socket.on('call:end', async ({ toUserId, reason = 'HUNG_UP', callId }) => {
     if (!toUserId) return;
     const targets = await resolveTargetUsers(toUserId, null, userId);
     const targetId = targets[0] || toUserId;
-    endSessionBetween(userId, targetId);
-    // endedAt: every call from this user that started at or before this
-    // server time is over — the receiver ignores late copies of it.
-    const endedAt = Date.now();
-    io.to(`user:${targetId}`).emit('call:ended', {
-      byUserId: userId,
-      reason,
-      endedAt,
-    });
-    // Send high-priority data push so recipient's device stops ringing if in background or killed
-    sendCallEndedPush({
-      recipientUserId: targetId,
-      callerId: userId,
-      endedAt,
-    }).catch(() => {});
+    dispatchCallEnded({ actorId: userId, targetId, reason, callId });
   });
 
   socket.on('disconnect', () => {
@@ -837,14 +894,12 @@ export const registerChatSocketHandlers = (io, socket) => {
             const current = getSessionForCallee(session.calleeId);
             if (current !== session || current.accepted) return;
             console.log(`📞 [Call] Caller ${userId} offline — ending ringing call to ${session.calleeId}`);
-            endSession(session.calleeId);
-            const endedAt = Date.now();
-            io.to(`user:${session.calleeId}`).emit('call:ended', {
-              byUserId: userId,
+            dispatchCallEnded({
+              actorId: userId,
+              targetId: session.calleeId,
               reason: 'CALLER_DISCONNECTED',
-              endedAt,
+              callId: session.callId,
             });
-            sendCallEndedPush({ recipientUserId: session.calleeId, callerId: userId, endedAt }).catch(() => {});
           }, CALLER_OFFLINE_GRACE_MS);
         });
 

@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { prisma } from './db.js';
+import { isDeadVoipToken, isVoipConfigured, sendVoipPush } from './apns.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -117,6 +118,70 @@ export const getUserFcmTokens = (userId) => {
   return set ? Array.from(set) : [];
 };
 
+// iOS PushKit tokens live in userDevice as "voip:<environment>:<hex>". The ':'
+// keeps them out of device-session checks and clears them on logout like FCM.
+const VOIP_PREFIX = 'voip:';
+
+export const registerUserVoipToken = async (userId, token, environment) => {
+  const hex = String(token || '').toLowerCase();
+  if (!userId || !/^[0-9a-f]{64,160}$/.test(hex)) return false;
+  const envName = environment === 'sandbox' ? 'sandbox' : 'production';
+  const deviceToken = `${VOIP_PREFIX}${envName}:${hex}`;
+  const data = { userId, deviceType: 'IOS', appVersion: 'VOIP_TOKEN', lastActiveAt: new Date() };
+  await prisma.userDevice.upsert({
+    where: { deviceToken },
+    update: data,
+    create: { ...data, deviceToken },
+  });
+  // Single-device policy: only the newest iPhone rings, and a phone rings for
+  // only one account.
+  await prisma.userDevice.deleteMany({
+    where: {
+      AND: [
+        { deviceToken: { startsWith: VOIP_PREFIX } },
+        { deviceToken: { not: deviceToken } },
+        { OR: [{ userId }, { deviceToken: { endsWith: `:${hex}` } }] },
+      ],
+    },
+  });
+  console.log(`📱 [APNs] Registered VoIP token for user ${userId} (${envName})`);
+  return true;
+};
+
+/** Sends a VoIP push to the user's iPhone. True if Apple accepted it. */
+const sendVoipToUser = async (userId, data, expiresAtMs) => {
+  if (!isVoipConfigured()) return false;
+  let devices = [];
+  try {
+    devices = await prisma.userDevice.findMany({
+      where: { userId, deviceToken: { startsWith: VOIP_PREFIX } },
+      select: { deviceToken: true },
+    });
+  } catch (_) {}
+  const results = await Promise.all(
+    devices.map(async ({ deviceToken }) => {
+      const [, environment, token] = deviceToken.split(':');
+      const result = await sendVoipPush({ token, environment, data, expiresAtMs });
+      if (!result.ok) {
+        console.warn(`⚠️ [APNs] VoIP push to ${userId} failed (${result.status} ${result.reason})`);
+        if (isDeadVoipToken(result)) {
+          await prisma.userDevice.deleteMany({ where: { deviceToken } }).catch(() => {});
+        }
+      }
+      return result.ok;
+    })
+  );
+  return results.includes(true);
+};
+
+/** Stops a killed iPhone that is still ringing for a cancelled call. */
+export const sendVoipCallEnded = async ({ recipientUserId, callerId, callId, endedAt }) =>
+  sendVoipToUser(
+    recipientUserId,
+    { type: 'CALL_ENDED', callerId: String(callerId), callId: String(callId || ''), endedAt: String(endedAt) },
+    Date.now() + 30 * 1000
+  );
+
 /**
  * All push tokens for a user: in-memory cache + database. FCM tokens contain
  * ':'; other userDevice rows are hardware device IDs used for session control.
@@ -128,7 +193,9 @@ const getDeliverableTokens = async (userId) => {
       where: { userId, deviceToken: { contains: ':' } },
       select: { deviceToken: true },
     });
-    devices.forEach((d) => d.deviceToken && tokens.add(d.deviceToken));
+    devices.forEach((d) => {
+      if (d.deviceToken && !d.deviceToken.startsWith(VOIP_PREFIX)) tokens.add(d.deviceToken);
+    });
   } catch (_) {}
   return Array.from(tokens);
 };
@@ -236,13 +303,9 @@ export const sendIncomingCallPush = async ({
   callType = 'AUDIO',
   conversationId,
   callStartedAt, // ms epoch when the caller started dialing (retries keep the original)
+  callId,
   attempt = 1,
 }) => {
-  if (!firebaseApp) {
-    console.warn('⚠️ [Firebase Admin] Cannot send push notification: Firebase not initialized');
-    return false;
-  }
-
   // The caller gives up after CALL_RING_WINDOW_MS. A push delivered after that
   // would ring a call that no longer exists, so FCM must drop it instead.
   const startedAt = Number(callStartedAt) || Date.now();
@@ -254,22 +317,9 @@ export const sendIncomingCallPush = async ({
 
   const targetUserId = await resolvePushUserId(recipientUserId, callerId);
 
-  const tokens = await getDeliverableTokens(targetUserId);
-  if (tokens.length === 0) {
-    console.log(`ℹ️ [FCM] No registered push token for user ${targetUserId}`);
-    return false;
-  }
-
-  console.log(`📲 [FCM] Sending high-priority incoming call push (attempt ${attempt}) to user ${targetUserId} (${tokens.length} devices)`);
-
-  // For Android the push MUST be DATA-ONLY (no 'notification' block).
-  // With a 'notification' block Android shows a plain tray notification by
-  // itself: it beeps once, has no Answer/Decline buttons, no full-screen
-  // lock-screen UI, and its tap did nothing (no FLUTTER_NOTIFICATION_CLICK
-  // activity). Data-only lets the app's background handler post the real
-  // ringing full-screen call notification in locked and killed states.
   const payloadData = {
     type: 'CALL_INCOMING',
+    callId: String(callId || ''),
     callerId: String(callerId || ''),
     callerName: String(callerName || 'Caller'),
     callerAvatar: String(callerAvatar || ''),
@@ -282,6 +332,29 @@ export const sendIncomingCallPush = async ({
     attempt: String(attempt),
   };
 
+  // iPhone: ring through CallKit. If Apple took it, the FCM copy below must
+  // stay silent there or the user would get an alert on top of the call screen.
+  const voipSent = await sendVoipToUser(targetUserId, payloadData, startedAt + CALL_RING_WINDOW_MS);
+
+  if (!firebaseApp) {
+    console.warn('⚠️ [Firebase Admin] Cannot send push notification: Firebase not initialized');
+    return voipSent;
+  }
+
+  const tokens = await getDeliverableTokens(targetUserId);
+  if (tokens.length === 0) {
+    console.log(`ℹ️ [FCM] No registered push token for user ${targetUserId}`);
+    return voipSent;
+  }
+
+  console.log(`📲 [FCM] Sending high-priority incoming call push (attempt ${attempt}) to user ${targetUserId} (${tokens.length} devices)`);
+
+  // For Android the push MUST be DATA-ONLY (no 'notification' block).
+  // With a 'notification' block Android shows a plain tray notification by
+  // itself: it beeps once, has no Answer/Decline buttons, no full-screen
+  // lock-screen UI, and its tap did nothing (no FLUTTER_NOTIFICATION_CLICK
+  // activity). Data-only lets the app's background handler post the real
+  // ringing full-screen call notification in locked and killed states.
   const results = await Promise.allSettled(
     tokens.map((token) =>
       getMessaging(firebaseApp).send({
@@ -295,7 +368,10 @@ export const sendIncomingCallPush = async ({
           // Retries of the same call replace each other if both are queued.
           collapseKey: `call_${payloadData.callerId}`,
         },
-        apns: {
+        apns: voipSent ? {
+          headers: { 'apns-priority': '5', 'apns-push-type': 'background' },
+          payload: { aps: { contentAvailable: true } },
+        } : {
           headers: {
             'apns-priority': '10',
             'apns-expiration': String(Math.floor((Date.now() + remainingMs) / 1000)),
@@ -307,7 +383,7 @@ export const sendIncomingCallPush = async ({
                 body: payloadData.body,
               },
               contentAvailable: true,
-              sound: 'default',
+              sound: 'sw_incoming.wav', // bundled in the iOS app
             },
           },
         },
@@ -316,14 +392,14 @@ export const sendIncomingCallPush = async ({
   );
 
   const successCount = handleSendResults(results, tokens, targetUserId, 'Incoming call push');
-  return successCount > 0;
+  return voipSent || successCount > 0;
 };
 
 /**
  * Send High-Priority Call Ended / Cancelled Push Notification
  * Silences background ringtone and cancels incoming call notification on receiver device
  */
-export const sendCallEndedPush = async ({ recipientUserId, callerId, endedAt }) => {
+export const sendCallEndedPush = async ({ recipientUserId, callerId, endedAt, callId }) => {
   if (!firebaseApp) return false;
   const targetUserId = await resolvePushUserId(recipientUserId, callerId);
   const tokens = await getDeliverableTokens(targetUserId);
@@ -331,6 +407,7 @@ export const sendCallEndedPush = async ({ recipientUserId, callerId, endedAt }) 
 
   const payloadData = {
     type: 'CALL_ENDED',
+    callId: String(callId || ''),
     callerId: String(callerId || ''),
     // Server time the call ended: the phone ignores any late copy of a call
     // from this caller that started at or before it.
@@ -476,7 +553,7 @@ export const sendRideNotificationPush = async ({
                 title: String(title),
                 body: String(body),
               },
-              sound: 'default',
+              sound: data.callEvent === 'MISSED_CALL' ? 'sw_notification.wav' : 'default',
               badge: 1,
               mutableContent: true,
               contentAvailable: true,

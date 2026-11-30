@@ -33,6 +33,7 @@ router.put('/profile', validate(updateProfileSchema), userController.updateProfi
 router.patch('/switch-role', validate(switchRoleSchema), userController.switchRole);
 router.post('/switch-role', validate(switchRoleSchema), userController.switchRole);
 router.post('/fcm-token', userController.saveFcmToken);
+router.post('/voip-token', userController.saveVoipToken);
 router.post('/device-token', userController.saveFcmToken);
 
 // Trusted Contacts (Emergency / SOS)

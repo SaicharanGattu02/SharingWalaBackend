@@ -1,0 +1,43 @@
+# coturn config for Sharing Wala calls: copy to /etc/turnserver.conf
+# Use a server with a public IP (Ubuntu: apt install coturn).
+# Open in the firewall: 3478 tcp+udp, 5349 tcp, 49152-65535 udp
+#
+# Then set on the backend:
+#   TURN_URLS=turn:turn.YOURDOMAIN:3478?transport=udp,turn:turn.YOURDOMAIN:3478?transport=tcp,turns:turn.YOURDOMAIN:5349?transport=tcp
+#   TURN_SECRET=<same value as static-auth-secret below>
+
+listening-port=3478
+tls-listening-port=5349
+min-port=49152
+max-port=65535
+
+# Only needed when the server is behind NAT (AWS, GCP, Azure):
+# external-ip=PUBLIC_IP/PRIVATE_IP
+
+realm=turn.YOURDOMAIN
+fingerprint
+use-auth-secret
+# Generate with: openssl rand -hex 32
+static-auth-secret=CHANGE_ME
+
+cert=/etc/letsencrypt/live/turn.YOURDOMAIN/fullchain.pem
+pkey=/etc/letsencrypt/live/turn.YOURDOMAIN/privkey.pem
+
+# Limits against abuse
+user-quota=12
+total-quota=1200
+max-bps=400000
+no-cli
+no-multicast-peers
+
+# The relay must never reach private networks or this machine.
+denied-peer-ip=0.0.0.0-0.255.255.255
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=100.64.0.0-100.127.255.255
+denied-peer-ip=127.0.0.0-127.255.255.255
+denied-peer-ip=169.254.0.0-169.254.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=::1
+denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff

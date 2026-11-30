@@ -1,7 +1,7 @@
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { ApiResponse } from '../../utils/apiResponse.js';
 import * as userService from './user.service.js';
-import { registerUserFcmToken } from '../../config/firebase.js';
+import { registerUserFcmToken, registerUserVoipToken } from '../../config/firebase.js';
 
 export const saveFcmToken = asyncHandler(async (req, res) => {
   const fcmToken = req.body.fcm_token || req.body.fcmToken || req.body.token || req.body.deviceToken || req.body.device_token || req.body.push_token;
@@ -9,6 +9,11 @@ export const saveFcmToken = asyncHandler(async (req, res) => {
     await registerUserFcmToken(req.user.id, fcmToken);
   }
   res.status(200).json(new ApiResponse(200, { registered: true }, 'FCM token registered'));
+});
+
+export const saveVoipToken = asyncHandler(async (req, res) => {
+  const registered = await registerUserVoipToken(req.user.id, req.body.token, req.body.environment);
+  res.status(200).json(new ApiResponse(200, { registered }, registered ? 'VoIP token registered' : 'Invalid VoIP token'));
 });
 
 export const getProfile = asyncHandler(async (req, res) => {
