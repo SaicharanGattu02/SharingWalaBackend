@@ -22,7 +22,7 @@ export const SHARINGWALA_KB = [
     id: 'offer_ride',
     title: 'Offer a Ride (Host / Driver)',
     keywords: ['offer', 'host', 'driver', 'publish', 'post ride', 'earn', 'kyc', 'license', 'vehicle'],
-    route: '/offer-ride',
+    route: 'wala_offer_ride_sheet',
     routeLabel: 'Offer a Ride',
     steps: [
       'Switch to Driver/Host mode in Profile or tap Offer Ride.',

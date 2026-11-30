@@ -662,7 +662,7 @@ async function buildTripPlanReply({ destination, origin, lat, lng, days, people,
   };
 }
 
-export const handleChat = async (userId, { sessionId, message, lat, lng, preferredLanguage, confirmAction }) => {
+export const handleChat = async (userId, { sessionId, message, lat, lng, preferredLanguage, activeRole, confirmAction }) => {
   checkRateLimit(userId);
   await pruneExpiredWalaHistory();
 
@@ -872,84 +872,95 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, preferr
       suggestions = ['Find a ride', 'Book nearby parking'];
     }
   } else if (primaryIntent === 'OFFER_RIDE_HELP') {
-    const driver = await prisma.driverProfile.findUnique({
-      where: { userId },
-      select: { verificationStatus: true, rejectedReason: true },
-    });
-    const kycStatus = driver?.verificationStatus || 'NOT_APPLIED';
-    if (kycStatus !== 'APPROVED') {
-      const kycRoute =
-        kycStatus === 'PENDING'
-          ? '/driver-verification-review'
-          : kycStatus === 'REJECTED'
-            ? '/driver-verification-rejected'
-            : '/driver-verification';
+    if (activeRole === 'PASSENGER') {
       reply =
-        kycStatus === 'PENDING'
-          ? 'Your **Driver KYC** is currently **under review**. Once approved, you can publish rides right here in Wala AI!'
-          : kycStatus === 'REJECTED'
-            ? `Your **Driver KYC** was rejected${driver?.rejectedReason ? ` (${driver.rejectedReason})` : ''}. Please re-submit your Driving License & selfie before offering a ride.`
-            : 'To offer a ride and earn on your commute, please complete **Driver KYC** (Driving License + selfie) first.';
+        'You are currently in **Passenger** mode.\n\n' +
+        'Switch to **Rider** mode to offer rides and earn on your commute!';
       actions = [
-        { label: kycStatus === 'PENDING' ? 'View KYC Status' : 'Complete Driver KYC', route: kycRoute, primary: true },
-        { label: 'Open Profile', route: '/profile' },
+        { label: 'Switch to Rider Mode', route: 'wala_switch_to_rider', primary: true },
+        { label: 'Check KYC Status', route: '/driver-verification' },
       ];
-      suggestions = ['Find a ride', 'Book nearby parking'];
+      suggestions = ['Check my KYC status', 'Find a ride'];
     } else {
-      const pickup = nlu.entities.origin;
-      const drop = nlu.entities.destination;
-      const seats = mergedCtx.people || 2;
-      const mode = mergedCtx.mode === 'bike' ? 'bikepool' : 'carpool';
-      if (!pickup || !drop) {
+      const driver = await prisma.driverProfile.findUnique({
+        where: { userId },
+        select: { verificationStatus: true, rejectedReason: true },
+      });
+      const kycStatus = driver?.verificationStatus || 'NOT_APPLIED';
+      if (kycStatus !== 'APPROVED') {
+        const kycRoute =
+          kycStatus === 'PENDING'
+            ? '/driver-verification-review'
+            : kycStatus === 'REJECTED'
+              ? '/driver-verification-rejected'
+              : '/driver-verification';
         reply =
-          'Your Driver KYC is verified ✅! Let’s publish your ride step-by-step:\n\n' +
-          'Tell me your **Pickup & Drop** (for example: *"Offer ride from Madhapur to Hitech City for 2 seats"*), or tap **Enter Offer Ride Details** below.';
+          kycStatus === 'PENDING'
+            ? 'Your **Driver KYC** is currently **under review**. Once approved, you can publish rides right here in Wala AI!'
+            : kycStatus === 'REJECTED'
+              ? `Your **Driver KYC** was rejected${driver?.rejectedReason ? ` (${driver.rejectedReason})` : ''}. Please re-submit your Driving License & selfie before offering a ride.`
+              : 'To offer a ride and earn on your commute, please complete **Driver KYC** (Driving License + selfie) first.';
         actions = [
-          { label: 'Enter Offer Ride Details', route: 'wala_offer_ride_sheet', primary: true },
-          { label: 'Full Offer Ride Form', route: '/offer-ride' },
+          { label: kycStatus === 'PENDING' ? 'View KYC Status' : 'Complete Driver KYC', route: kycRoute, primary: true },
+          { label: 'Open Profile', route: '/profile' },
         ];
-        suggestions = [
-          'Offer ride from Madhapur to Hitech City',
-          'Offer bike ride from Gachibowli to Airport',
-          'Offer carpool to Secunderabad for 3 seats',
-        ];
+        suggestions = ['Find a ride', 'Book nearby parking'];
       } else {
-        const fareEst = await estimatePickupDropFare({ origin: pickup, destination: drop, seats });
-        const suggestedPrice =
-          mergedCtx.budget ||
-          (mode === 'bikepool' ? fareEst?.bikePerSeat : fareEst?.carPerSeat) ||
-          80;
-        const depDate = new Date(
-          Date.now() + (nlu.entities.dateHint === 'tomorrow' ? 24 * 60 * 60 * 1000 : 60 * 60 * 1000)
-        );
-        const depLabel = depDate.toLocaleString('en-IN', {
-          day: 'numeric',
-          month: 'short',
-          hour: 'numeric',
-          minute: '2-digit',
-          timeZone: 'Asia/Kolkata',
-        });
-        pendingAction = {
-          type: 'OFFER_RIDE',
-          origin: pickup,
-          destination: drop,
-          mode,
-          seats,
-          pricePerSeat: suggestedPrice,
-          departureAt: depDate.toISOString(),
-        };
-        requiresConfirmation = true;
-        reply =
-          `Ready to publish your **${mode === 'bikepool' ? '🏍️ Bikepool' : '🚗 Carpool'}** ride:\n\n` +
-          `• **Route:** ${pickup} → ${drop}${fareEst ? ` (~${fareEst.roadKm} km)` : ''}\n` +
-          `• **Seats:** ${seats} • **Fare:** ₹${suggestedPrice}/seat\n` +
-          `• **Departure:** ${depLabel}\n\n` +
-          `Tap **Publish Ride** to go live, or edit details below.`;
-        actions = [
-          { label: 'Publish Ride', confirmAction: pendingAction, primary: true },
-          { label: 'Edit Details', route: 'wala_offer_ride_sheet' },
-        ];
-        suggestions = ['Yes, publish it', 'Cancel'];
+        const pickup = nlu.entities.origin;
+        const drop = nlu.entities.destination;
+        const seats = mergedCtx.people || 2;
+        const mode = mergedCtx.mode === 'bike' ? 'bikepool' : 'carpool';
+        if (!pickup || !drop) {
+          reply =
+            'Your Driver KYC is verified ✅! Let’s publish your ride step-by-step:\n\n' +
+            'Tell me your **Pickup & Drop** (for example: *"Offer ride from Madhapur to Hitech City for 2 seats"*), or tap **Enter Offer Ride Details** below.';
+          actions = [
+            { label: 'Enter Offer Ride Details', route: 'wala_offer_ride_sheet', primary: true },
+            { label: 'My Offered Rides', route: '/my-rides' },
+          ];
+          suggestions = [
+            'Offer ride from Madhapur to Hitech City',
+            'Offer bike ride from Gachibowli to Airport',
+            'Offer carpool to Secunderabad for 3 seats',
+          ];
+        } else {
+          const fareEst = await estimatePickupDropFare({ origin: pickup, destination: drop, seats });
+          const suggestedPrice =
+            mergedCtx.budget ||
+            (mode === 'bikepool' ? fareEst?.bikePerSeat : fareEst?.carPerSeat) ||
+            80;
+          const depDate = new Date(
+            Date.now() + (nlu.entities.dateHint === 'tomorrow' ? 24 * 60 * 60 * 1000 : 60 * 60 * 1000)
+          );
+          const depLabel = depDate.toLocaleString('en-IN', {
+            day: 'numeric',
+            month: 'short',
+            hour: 'numeric',
+            minute: '2-digit',
+            timeZone: 'Asia/Kolkata',
+          });
+          pendingAction = {
+            type: 'OFFER_RIDE',
+            origin: pickup,
+            destination: drop,
+            mode,
+            seats,
+            pricePerSeat: suggestedPrice,
+            departureAt: depDate.toISOString(),
+          };
+          requiresConfirmation = true;
+          reply =
+            `Ready to publish your **${mode === 'bikepool' ? '🏍️ Bikepool' : '🚗 Carpool'}** ride:\n\n` +
+            `• **Route:** ${pickup} → ${drop}${fareEst ? ` (~${fareEst.roadKm} km)` : ''}\n` +
+            `• **Seats:** ${seats} • **Fare:** ₹${suggestedPrice}/seat\n` +
+            `• **Departure:** ${depLabel}\n\n` +
+            `Tap **Publish Ride** to go live, or edit details below.`;
+          actions = [
+            { label: 'Publish Ride', confirmAction: pendingAction, primary: true },
+            { label: 'Edit Details', route: 'wala_offer_ride_sheet' },
+          ];
+          suggestions = ['Yes, publish it', 'Cancel'];
+        }
       }
     }
   } else if (primaryIntent === 'HOW_ARE_YOU' || primaryIntent === 'GREETING' || primaryIntent === 'THANKS') {
@@ -1053,7 +1064,9 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, preferr
       actions = [
         { label: 'Enter Pickup & Drop', route: 'wala_pickup_drop_sheet', primary: true },
         { label: 'Open Search Rides', route: '/search' },
-        { label: 'Offer a Ride', route: '/offer-ride' },
+        ...(activeRole === 'RIDER'
+          ? [{ label: 'Offer a Ride', route: 'wala_offer_ride_sheet' }]
+          : [{ label: 'Switch to Rider Mode', route: 'wala_switch_to_rider' }]),
       ];
       suggestions = [
         'Madhapur to Hitech City',
@@ -1101,7 +1114,9 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, preferr
       actions = [
         { label: 'Change Pickup & Drop', route: 'wala_pickup_drop_sheet', primary: cards.length === 0 },
         { label: 'Open Search Rides', route: '/search', primary: cards.length > 0 },
-        { label: 'Offer a Ride', route: '/offer-ride' },
+        ...(activeRole === 'RIDER'
+          ? [{ label: 'Offer a Ride', route: 'wala_offer_ride_sheet' }]
+          : [{ label: 'Switch to Rider Mode', route: 'wala_switch_to_rider' }]),
       ];
       suggestions = ['Show only bike rides', 'Show my bookings', 'Find parking'];
     }
