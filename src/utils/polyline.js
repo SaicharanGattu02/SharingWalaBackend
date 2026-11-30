@@ -161,7 +161,7 @@ export const resolveRideRouteData = (ride) => {
   }
 
   const encodedPolyline =
-    storedPolyline || (routePoints.length >= 3 ? encodePolyline(routePoints) : '');
+    storedPolyline || (routePoints.length >= 2 ? encodePolyline(routePoints) : '');
 
   let distanceKm = ride?.route?.distanceKm !== undefined ? Number(ride.route.distanceKm) : 0;
   if (!distanceKm && routePoints.length >= 2) {
