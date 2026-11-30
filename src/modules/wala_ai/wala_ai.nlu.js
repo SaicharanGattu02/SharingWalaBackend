@@ -198,15 +198,33 @@ function parsePeople(norm) {
 }
 
 const KNOWN_DESTINATIONS = [
-  'manali', 'goa', 'ooty', 'araku', 'bangalore', 'kerala', 'coorg', 'munnar',
+  'manali', 'goa', 'ooty', 'araku', 'bangalore', 'bengaluru', 'kerala', 'coorg', 'munnar',
   'hyderabad', 'hitech city', 'gachibowli', 'madhapur', 'kondapur', 'ladakh',
   'pondicherry', 'rishikesh', 'jaipur', 'udaipur', 'vizag', 'tirupati',
+  'spiti', 'tawang', 'corbett', 'kodaikanal', 'kaziranga', 'puri', 'konark',
+  'khajuraho', 'mahabaleshwar', 'kanyakumari', 'pushkar', 'chikmagalur',
+  'jodhpur', 'andaman', 'shillong', 'varkala', 'mcleodganj', 'kasol', 'hampi',
+  'amritsar', 'alleppey', 'ranthambore', 'gangtok', 'sikkim', 'darjeeling',
+  'srinagar', 'gulmarg', 'kashmir', 'auli', 'kutch', 'agra', 'mussoorie',
+  'jaisalmer', 'shimla', 'varanasi', 'lonavala',
 ];
 
 function parseFromTo(rawNorm) {
+  const pickupDrop = rawNorm.match(/\bpickup\s+([a-z0-9\s]{2,35}?)\s+(?:drop|to)\s+([a-z0-9\s]{2,35}?)(?:\s+(?:today|tomorrow|next|under|for|by|on|in|with|\d)|$)/);
+  if (pickupDrop) {
+    return { origin: pickupDrop[1].trim(), destination: pickupDrop[2].trim() };
+  }
   const fromTo = rawNorm.match(/\bfrom\s+([a-z0-9\s]{2,35}?)\s+to\s+([a-z0-9\s]{2,35}?)(?:\s+(?:today|tomorrow|next|under|for|by|on|in|with|\d)|$)/);
   if (fromTo) {
     return { origin: fromTo[1].trim(), destination: fromTo[2].trim() };
+  }
+  const bareXtoY = rawNorm.match(/^([a-z0-9\s]{2,30}?)\s+to\s+([a-z0-9\s]{2,30}?)(?:\s+(?:today|tomorrow|next|under|for|by|on|in|with|\d)|$)/);
+  if (bareXtoY) {
+    const left = bareXtoY[1].trim();
+    const stopwords = ['want', 'need', 'i need', 'book', 'find', 'show', 'ride', 'bike', 'car', 'go', 'looking', 'search'];
+    if (!stopwords.some((sw) => left === sw || left.endsWith(` ${sw}`))) {
+      return { origin: left, destination: bareXtoY[2].trim() };
+    }
   }
   const toOnly = rawNorm.match(/\b(?:to|for|near|in|at|go)\s+([a-z0-9\s]{2,35}?)(?:\s+(?:today|tomorrow|next|under|with|by|cheapest|cheap|for\s+\d|\d+\s*(?:day|seat|hour|hr))|$)/);
   if (toOnly) {
@@ -247,7 +265,12 @@ export function analyzeMessage(message, prevContext = {}) {
     (KNOWN_DESTINATIONS.some((d) => norm.includes(d)) && /\b(day|days|friends|budget|under|trip|plan)\b/.test(norm));
   const hasOfferRide = /\b(offer ride|host ride|publish ride|add ride|post ride|become host|driver kyc)\b/.test(norm);
   const hasHowTo = /\b(how|help|explain|what is|where|support|issue|problem|sos|safety|contact)\b/.test(norm);
-  const hasRideSearch = /\b(ride|rides|carpool|bikepool|bike|car|seat|go to|commute|travel)\b/.test(norm) && !hasParking && !hasOfferRide && !hasStranger;
+  const hasRideSearch =
+    (/\b(ride|rides|carpool|bikepool|bike|car|seat|go to|commute|travel|pickup|drop)\b/.test(norm) &&
+      !hasParking &&
+      !hasOfferRide &&
+      !hasStranger) ||
+    Boolean(parseFromTo(norm).origin && parseFromTo(norm).destination);
   const hasBookAction = /\b(book|reserve|request seat)\b/.test(norm);
 
   if (prevContext.pendingAction && (isAffirmative || isNegative)) {

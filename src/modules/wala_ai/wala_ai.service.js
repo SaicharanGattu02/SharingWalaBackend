@@ -3,6 +3,7 @@ import { ApiError } from '../../utils/apiError.js';
 import * as parkingService from '../parking/parking.service.js';
 import * as userService from '../user/user.service.js';
 import * as strangerService from '../stranger/stranger.service.js';
+import { geocodePlaceName, haversineDistanceKm } from '../../utils/polyline.js';
 import { analyzeMessage } from './wala_ai.nlu.js';
 import { retrieveKnowledge } from './wala_ai.knowledge.js';
 
@@ -106,20 +107,35 @@ async function toolSearchRides({ origin, destination, mode, seats, maxPrice }) {
   return {
     rides: rides.map((r) => {
       const costPerSeat = Number(r.pricing?.costPerSeat ?? 0);
+      const seatCount = seats || 1;
+      const totalFare = Math.round(costPerSeat * seatCount);
       const isBike = r.vehicle?.vehicleType === 'BIKE';
+      const vehicleLabel = r.vehicle
+        ? `${r.vehicle.make || ''} ${r.vehicle.model || ''}`.trim()
+        : (isBike ? 'Bike' : 'Car');
+      const depTime = new Date(r.departureAt).toLocaleString('en-IN', {
+        day: 'numeric',
+        month: 'short',
+        hour: 'numeric',
+        minute: '2-digit',
+        timeZone: 'Asia/Kolkata',
+      });
+      const fareText = seatCount > 1
+        ? `₹${costPerSeat.toFixed(0)}/seat (₹${totalFare} for ${seatCount})`
+        : `₹${costPerSeat.toFixed(0)}/seat`;
       return {
         type: 'RIDE',
         id: r.id,
         title: `${r.startLocationName} → ${r.endLocationName}`,
-        subtitle: `${isBike ? 'Bikepool' : 'Carpool'} • ${r.availableSeats} seat(s) • ₹${costPerSeat.toFixed(0)}/seat`,
-        meta: `Host: ${r.driver?.user?.displayName || 'Captain'} • ${new Date(r.departureAt).toLocaleString()}`,
+        subtitle: `${isBike ? '🏍️ Bikepool' : '🚗 Carpool'}${vehicleLabel ? ` (${vehicleLabel})` : ''} • ${r.availableSeats} seat(s) • ${fareText}`,
+        meta: `Host: ${r.driver?.user?.displayName || 'Captain'} • ${depTime}`,
         route: '/ride-details',
         routeExtra: { rideId: r.id },
         actionLabel: 'Details',
         confirmAction: {
           type: 'BOOK_RIDE',
           rideId: r.id,
-          seats: seats || 1,
+          seats: seatCount,
           title: `${r.startLocationName} → ${r.endLocationName}`,
           pricePerSeat: costPerSeat,
         },
@@ -127,6 +143,33 @@ async function toolSearchRides({ origin, destination, mode, seats, maxPrice }) {
     }),
     isFallback: false,
   };
+}
+
+async function estimatePickupDropFare({ origin, destination, seats = 1 }) {
+  if (!origin || !destination) return null;
+  try {
+    const [oCoords, dCoords] = await Promise.all([
+      geocodePlaceName(origin),
+      geocodePlaceName(destination),
+    ]);
+    if (!oCoords || !dCoords) return null;
+    const airKm = haversineDistanceKm(oCoords.latitude, oCoords.longitude, dCoords.latitude, dCoords.longitude);
+    if (!Number.isFinite(airKm) || airKm <= 0) return null;
+    const roadKm = Math.max(1, Number((airKm * 1.25).toFixed(1)));
+    const carPerSeat = Math.max(35, Math.round(roadKm * 3.5));
+    const bikePerSeat = Math.max(20, Math.round(roadKm * 2.2));
+    const etaMins = Math.max(8, Math.round((roadKm / 28) * 60));
+    return {
+      roadKm,
+      etaMins,
+      carPerSeat,
+      carTotal: carPerSeat * seats,
+      bikePerSeat,
+      bikeTotal: bikePerSeat * seats,
+    };
+  } catch {
+    return null;
+  }
 }
 
 async function toolSearchRidesWithFallback({ origin, destination, mode, seats, maxPrice }) {
@@ -418,18 +461,77 @@ async function executeConfirmedAction(userId, pendingAction) {
   return { reply: 'Unsupported action.', cards: [], actions: [] };
 }
 
-function buildTripPlanReply({ destination, days, people, budget }) {
+async function buildTripPlanReply({ destination, origin, lat, lng, days, people, budget }) {
   if (!destination) {
     return {
       reply: 'Where would you like to travel? Tell me the destination (and optional days, people, and budget).',
       suggestions: ['Plan a 3-day Manali trip under ₹15,000', 'Weekend trip to Goa for 4 friends'],
-      actions: [{ label: 'Open Stranger Mode', route: '/stranger-mode' }],
+      actions: [
+        { label: 'Trip Budget Planner', route: '/stranger-globe', primary: true },
+        { label: 'Open Stranger Mode', route: '/stranger-mode' },
+      ],
     };
   }
   const d = days || 3;
-  const ppl = people || 1;
-  const estPerDay = budget ? Math.round(budget / d) : null;
+  const ppl = people || 2;
 
+  try {
+    const globeRes = await strangerService.getGlobeDestinations({
+      origin: origin || (lat && lng ? 'current' : 'hyderabad'),
+      lat,
+      lon: lng,
+      region: 'india',
+      days: d,
+      travelers: ppl,
+      q: destination,
+    });
+    const match = globeRes?.destinations?.[0];
+    if (match) {
+      const itinerary = (match.structuredPlan || [])
+        .map((day) => `- **${day.title}:** ${day.items.join(' • ')}`)
+        .join('\n');
+      const breakdownLine = (match.budgetBreakdown || [])
+        .map((b) => `${b.label}: ₹${Number(b.amount).toLocaleString('en-IN')}`)
+        .join(' · ');
+      const topTransport = match.howToGetThere?.[0];
+      const transportLine = topTransport
+        ? `\n\n**Best Way to Reach:** ${topTransport.icon} ${topTransport.mode} (~₹${Number(topTransport.price).toLocaleString('en-IN')} ${topTransport.unit} • ${topTransport.detail})`
+        : '';
+      const eatLine = Array.isArray(match.mustEat) && match.mustEat.length > 0
+        ? `\n\n**Must Try:** ${match.mustEat.slice(0, 3).join(', ')}`
+        : '';
+      const budgetStatus = budget
+        ? (match.pricePerPerson <= budget
+            ? `✅ Fits within your **₹${budget.toLocaleString('en-IN')}** budget!`
+            : `⚠️ Estimated **₹${match.pricePerPerson.toLocaleString('en-IN')}/person** is above your ₹${budget.toLocaleString('en-IN')} target — try Hostel tier or fewer days in Trip Budget Planner.`)
+        : '';
+
+      return {
+        reply:
+          `### ${match.emoji} ${d}-Day ${match.name} Trip Plan (${ppl} Traveller${ppl > 1 ? 's' : ''})\n` +
+          `*${match.tagline}* (${match.distanceKm} km from ${globeRes.origin.name})\n\n` +
+          `${itinerary}${transportLine}\n\n` +
+          `**Estimated Cost:** **₹${match.pricePerPerson.toLocaleString('en-IN')}/person** (Total for ${ppl}: **₹${match.groupOf2.toLocaleString('en-IN')}**)\n` +
+          `${breakdownLine}` +
+          (budgetStatus ? `\n\n${budgetStatus}` : '') +
+          eatLine,
+        suggestions: [
+          `Find rides to ${match.name}`,
+          `Make it ${d + 1} days`,
+          'Open Trip Budget Planner',
+        ],
+        actions: [
+          { label: 'Trip Budget Planner', route: '/stranger-globe', primary: true },
+          { label: 'Explore Group Trips', route: '/stranger-mode' },
+          { label: 'Search Rides', route: '/search' },
+        ],
+      };
+    }
+  } catch (err) {
+    console.warn('[WalaAI] Globe trip plan lookup fallback:', err.message);
+  }
+
+  const estPerDay = budget ? Math.round(budget / d) : null;
   const itinerary = Array.from({ length: Math.min(d, 5) }, (_, idx) => {
     const dayNum = idx + 1;
     if (dayNum === 1) return `- **Day 1:** Arrival in ${destination}, check-in, local market walk & sunset point.`;
@@ -671,8 +773,11 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, preferr
       'Show stranger trips',
     ];
   } else if (primaryIntent === 'PLAN_TRIP') {
-    const plan = buildTripPlanReply({
+    const plan = await buildTripPlanReply({
       destination: mergedCtx.destination,
+      origin: nlu.entities.origin || mergedCtx.origin,
+      lat,
+      lng,
       days: mergedCtx.days,
       people: mergedCtx.people,
       budget: mergedCtx.budget,
@@ -688,33 +793,45 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, preferr
     actions = plan.actions;
     suggestions = plan.suggestions;
   } else if (primaryIntent === 'SEARCH_RIDES') {
-    const rideRes = await toolSearchRidesWithFallback({
-      origin: nlu.entities.origin,
-      destination: mergedCtx.destination,
-      mode: mergedCtx.mode,
-      seats: mergedCtx.people || 1,
-      maxPrice: mergedCtx.budget,
-    });
+    const seats = mergedCtx.people || 1;
+    const pickup = nlu.entities.origin || mergedCtx.origin;
+    const drop = mergedCtx.destination;
+    const [rideRes, fareEst] = await Promise.all([
+      toolSearchRidesWithFallback({
+        origin: pickup,
+        destination: drop,
+        mode: mergedCtx.mode,
+        seats,
+        maxPrice: mergedCtx.budget,
+      }),
+      estimatePickupDropFare({ origin: pickup, destination: drop, seats }),
+    ]);
     cards = rideRes.rides;
+    const estSummary = fareEst
+      ? `\n\n📍 **${pickup} → ${drop}** (~${fareEst.roadKm} km • ~${fareEst.etaMins} min)\n` +
+        `• **Carpool est.:** ₹${fareEst.carPerSeat}/seat${seats > 1 ? ` (₹${fareEst.carTotal} for ${seats})` : ''}\n` +
+        `• **Bikepool est.:** ₹${fareEst.bikePerSeat}/seat`
+      : '';
+
     if (cards.length > 0) {
       if (effectiveLang === 'hi') {
         reply = rideRes.isFallback
-          ? `सटीक मैच नहीं मिला, लेकिन अभी **${cards.length}** लाइव राइड उपलब्ध हैं — **Quick Request** दबाएँ:`
-          : `**${cards.length}** उपलब्ध राइड मिलीं। बुक करने के लिए **Quick Request** दबाएँ:`;
+          ? `सटीक मैच नहीं मिला, लेकिन अभी **${cards.length}** लाइव राइड उपलब्ध हैं — **Quick Request** दबाएँ:${estSummary}`
+          : `**${cards.length}** उपलब्ध राइड मिलीं। बुक करने के लिए **Quick Request** दबाएँ:${estSummary}`;
       } else if (effectiveLang === 'te') {
-        reply = `**${cards.length}** లైవ్ రైడ్‌లు అందుబాటులో ఉన్నాయి. బుక్ చేయడానికి **Quick Request** నొక్కండి:`;
+        reply = `**${cards.length}** లైవ్ రైడ్‌లు అందుబాటులో ఉన్నాయి. బుక్ చేయడానికి **Quick Request** నొక్కండి:${estSummary}`;
       } else {
         reply = rideRes.isFallback
-          ? `No exact match for **${mergedCtx.destination}**, so here are **${cards.length}** live ride(s) available right now — tap **Quick Request** to book:`
-          : `Found **${cards.length}** available ride(s)${mergedCtx.destination ? ` to **${mergedCtx.destination}**` : ''}. Tap **Quick Request** to book right here:`;
+          ? `No exact match${drop ? ` for **${drop}**` : ''}, so here are **${cards.length}** live ride(s) available right now — tap **Quick Request** to book:${estSummary}`
+          : `Found **${cards.length}** available ride(s)${pickup && drop ? ` from **${pickup}** to **${drop}**` : drop ? ` to **${drop}**` : ''}. Tap **Quick Request** to book right here:${estSummary}`;
       }
       if (cards[0]?.confirmAction) {
         mergedCtx.selectedRideId = cards[0].id;
       }
     } else {
       reply = effectiveLang === 'hi'
-        ? 'अभी कोई लाइव राइड उपलब्ध नहीं है। आप नई राइड ऑफर कर सकते हैं या स्ट्रेंजर मोड देख सकते हैं।'
-        : 'No live rides available right now. You can offer a ride or check Stranger Mode for group trips.';
+        ? `अभी कोई लाइव राइड उपलब्ध नहीं है। आप नई राइड ऑफर कर सकते हैं या सर्च कर सकते हैं:${estSummary}`
+        : `No live rides published for that route right now.${estSummary}\n\nYou can **Search Rides** or **Offer a Ride** to publish this route.`;
     }
     actions = [
       { label: 'Open Search Rides', route: '/search', primary: true },
