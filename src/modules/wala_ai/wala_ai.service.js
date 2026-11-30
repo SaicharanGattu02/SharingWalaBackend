@@ -796,48 +796,86 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, preferr
     const seats = mergedCtx.people || 1;
     const pickup = nlu.entities.origin || mergedCtx.origin;
     const drop = mergedCtx.destination;
-    const [rideRes, fareEst] = await Promise.all([
-      toolSearchRidesWithFallback({
-        origin: pickup,
-        destination: drop,
+
+    if (!pickup && !drop) {
+      const liveRes = await toolSearchRides({
         mode: mergedCtx.mode,
         seats,
         maxPrice: mergedCtx.budget,
-      }),
-      estimatePickupDropFare({ origin: pickup, destination: drop, seats }),
-    ]);
-    cards = rideRes.rides;
-    const estSummary = fareEst
-      ? `\n\n📍 **${pickup} → ${drop}** (~${fareEst.roadKm} km • ~${fareEst.etaMins} min)\n` +
-        `• **Carpool est.:** ₹${fareEst.carPerSeat}/seat${seats > 1 ? ` (₹${fareEst.carTotal} for ${seats})` : ''}\n` +
-        `• **Bikepool est.:** ₹${fareEst.bikePerSeat}/seat`
-      : '';
-
-    if (cards.length > 0) {
+      });
+      cards = liveRes.rides;
+      const modeLabel = mergedCtx.mode === 'bike' ? 'bike ' : mergedCtx.mode === 'car' ? 'car ' : '';
       if (effectiveLang === 'hi') {
-        reply = rideRes.isFallback
-          ? `सटीक मैच नहीं मिला, लेकिन अभी **${cards.length}** लाइव राइड उपलब्ध हैं — **Quick Request** दबाएँ:${estSummary}`
-          : `**${cards.length}** उपलब्ध राइड मिलीं। बुक करने के लिए **Quick Request** दबाएँ:${estSummary}`;
+        reply =
+          `बिल्कुल! अपनी **Pickup** और **Drop** लोकेशन बताएँ (जैसे: *"Madhapur to Hitech City"*), या नीचे **Enter Pickup & Drop** दबाएँ।` +
+          (cards.length > 0 ? `\n\nअभी **${cards.length}** लाइव ${modeLabel}राइड उपलब्ध हैं:` : '');
       } else if (effectiveLang === 'te') {
-        reply = `**${cards.length}** లైవ్ రైడ్‌లు అందుబాటులో ఉన్నాయి. బుక్ చేయడానికి **Quick Request** నొక్కండి:${estSummary}`;
+        reply =
+          `తప్పకుండా! మీ **Pickup** మరియు **Drop** లొకేషన్ చెప్పండి (ఉదా: *"Madhapur to Hitech City"*), లేదా కింద **Enter Pickup & Drop** నొక్కండి.` +
+          (cards.length > 0 ? `\n\nప్రస్తుతం **${cards.length}** లైవ్ రైడ్‌లు ఉన్నాయి:` : '');
       } else {
-        reply = rideRes.isFallback
-          ? `No exact match${drop ? ` for **${drop}**` : ''}, so here are **${cards.length}** live ride(s) available right now — tap **Quick Request** to book:${estSummary}`
-          : `Found **${cards.length}** available ride(s)${pickup && drop ? ` from **${pickup}** to **${drop}**` : drop ? ` to **${drop}**` : ''}. Tap **Quick Request** to book right here:${estSummary}`;
+        reply =
+          `Sure! Tell me your **Pickup** and **Drop** locations (for example: *"Madhapur to Hitech City"*), or tap **Enter Pickup & Drop** below.` +
+          (cards.length > 0 ? `\n\nHere are **${cards.length}** live ${modeLabel}ride(s) available right now:` : '');
       }
       if (cards[0]?.confirmAction) {
         mergedCtx.selectedRideId = cards[0].id;
       }
+      actions = [
+        { label: 'Enter Pickup & Drop', route: 'wala_pickup_drop_sheet', primary: true },
+        { label: 'Open Search Rides', route: '/search' },
+        { label: 'Offer a Ride', route: '/offer-ride' },
+      ];
+      suggestions = [
+        'Madhapur to Hitech City',
+        'Gachibowli to Airport',
+        'Show my bookings',
+      ];
     } else {
-      reply = effectiveLang === 'hi'
-        ? `अभी कोई लाइव राइड उपलब्ध नहीं है। आप नई राइड ऑफर कर सकते हैं या सर्च कर सकते हैं:${estSummary}`
-        : `No live rides published for that route right now.${estSummary}\n\nYou can **Search Rides** or **Offer a Ride** to publish this route.`;
+      const [rideRes, fareEst] = await Promise.all([
+        toolSearchRidesWithFallback({
+          origin: pickup,
+          destination: drop,
+          mode: mergedCtx.mode,
+          seats,
+          maxPrice: mergedCtx.budget,
+        }),
+        estimatePickupDropFare({ origin: pickup, destination: drop, seats }),
+      ]);
+      cards = rideRes.rides;
+      const estSummary = fareEst
+        ? `\n\n📍 **${pickup} → ${drop}** (~${fareEst.roadKm} km • ~${fareEst.etaMins} min)\n` +
+          `• **Carpool est.:** ₹${fareEst.carPerSeat}/seat${seats > 1 ? ` (₹${fareEst.carTotal} for ${seats})` : ''}\n` +
+          `• **Bikepool est.:** ₹${fareEst.bikePerSeat}/seat`
+        : '';
+
+      if (cards.length > 0) {
+        if (effectiveLang === 'hi') {
+          reply = rideRes.isFallback
+            ? `सटीक मैच नहीं मिला, लेकिन अभी **${cards.length}** लाइव राइड उपलब्ध हैं — **Quick Request** दबाएँ:${estSummary}`
+            : `**${cards.length}** उपलब्ध राइड मिलीं। बुक करने के लिए **Quick Request** दबाएँ:${estSummary}`;
+        } else if (effectiveLang === 'te') {
+          reply = `**${cards.length}** లైవ్ రైడ్‌లు అందుబాటులో ఉన్నాయి. బుక్ చేయడానికి **Quick Request** నొక్కండి:${estSummary}`;
+        } else {
+          reply = rideRes.isFallback
+            ? `No exact match${drop ? ` for **${drop}**` : ''}, so here are **${cards.length}** live ride(s) available right now — tap **Quick Request** to book:${estSummary}`
+            : `Found **${cards.length}** available ride(s)${pickup && drop ? ` from **${pickup}** to **${drop}**` : drop ? ` to **${drop}**` : ''}. Tap **Quick Request** to book right here:${estSummary}`;
+        }
+        if (cards[0]?.confirmAction) {
+          mergedCtx.selectedRideId = cards[0].id;
+        }
+      } else {
+        reply = effectiveLang === 'hi'
+          ? `अभी कोई लाइव राइड उपलब्ध नहीं है। आप नई राइड ऑफर कर सकते हैं या सर्च कर सकते हैं:${estSummary}`
+          : `No live rides published for **${pickup ? `${pickup} → ${drop}` : drop}** right now.${estSummary}\n\nYou can **Search Rides** or **Offer a Ride** to publish this route.`;
+      }
+      actions = [
+        { label: 'Change Pickup & Drop', route: 'wala_pickup_drop_sheet', primary: cards.length === 0 },
+        { label: 'Open Search Rides', route: '/search', primary: cards.length > 0 },
+        { label: 'Offer a Ride', route: '/offer-ride' },
+      ];
+      suggestions = ['Show only bike rides', 'Show my bookings', 'Find parking'];
     }
-    actions = [
-      { label: 'Open Search Rides', route: '/search', primary: true },
-      { label: 'Offer a Ride', route: '/offer-ride' },
-    ];
-    suggestions = ['Show only bike rides', 'Show my bookings', 'Find parking'];
   } else if (primaryIntent === 'PREPARE_BOOK_RIDE' && prevCtx.selectedRideId) {
     const ride = await prisma.ride.findUnique({
       where: { id: prevCtx.selectedRideId },
