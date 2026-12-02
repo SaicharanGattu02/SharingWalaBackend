@@ -38,3 +38,9 @@ export const bookSlotSchema = {
     durationHours: z.coerce.number().int().min(1).max(168),
   }),
 };
+
+export const extendBookingSchema = {
+  body: z.object({
+    hours: z.coerce.number().int().min(1, 'Extend by at least 1 hour').max(12, 'You can extend by up to 12 hours at a time'),
+  }),
+};

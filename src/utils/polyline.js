@@ -109,8 +109,37 @@ export const haversineDistanceKm = (lat1, lng1, lat2, lng2) => {
 };
 
 /**
- * Build route polyline & points for a ride, falling back to [origin, ...stops, destination]
- * when no stored RideRoute encodedPolyline is present.
+ * The stops a live trip should route through, START first and END last.
+ *
+ * PICKUP / DROPOFF stops are created per booking and stay in ride_stops after
+ * the booking is rejected or cancelled; sending them made the captain's route
+ * detour to passengers who are no longer on the ride. Only stops used by an
+ * active booking (accepted, onboard or completed) are kept.
+ *
+ * @param {Array} stops ride.stops (any order)
+ * @param {Array} activeBookings bookings that are on the ride, with pickupStopId / dropoffStopId
+ */
+export const selectLiveTripStops = (stops = [], activeBookings = []) => {
+  const usedStopIds = new Set();
+  for (const b of activeBookings) {
+    if (b?.pickupStopId) usedStopIds.add(b.pickupStopId);
+    if (b?.dropoffStopId) usedStopIds.add(b.dropoffStopId);
+  }
+  const rank = (s) => (s.stopType === 'START' ? 0 : s.stopType === 'END' ? 2 : 1);
+  return (Array.isArray(stops) ? stops : [])
+    .filter((s) => (s.stopType !== 'PICKUP' && s.stopType !== 'DROPOFF') || usedStopIds.has(s.id))
+    .sort((a, b) => rank(a) - rank(b) || Number(a.sequence) - Number(b.sequence));
+};
+
+/**
+ * Route polyline & points for a ride, from its stored RideRoute (the road
+ * route the captain's app computed when the ride was offered).
+ *
+ * With no stored route, routePoints and encodedPolyline are empty: straight
+ * lines between the stops are not a road, and sending them made apps draw a
+ * route that cut across buildings. Clients then compute the road route
+ * themselves. distanceKm / durationMinutes still carry a straight-line
+ * estimate in that case, and `hasRoadRoute` says which one the client got.
  */
 export const resolveRideRouteData = (ride) => {
   const storedPolyline = ride?.route?.encodedPolyline || '';
@@ -121,13 +150,16 @@ export const resolveRideRouteData = (ride) => {
       }))
     : [];
 
-  let routePoints = storedWaypoints.length > 0
+  const routePoints = storedWaypoints.length > 0
     ? storedWaypoints
     : storedPolyline
     ? decodePolyline(storedPolyline)
     : [];
+  const hasRoadRoute = routePoints.length >= 2;
 
-  if (routePoints.length === 0) {
+  // Straight-line points, used only to estimate distance when no road route is stored.
+  let estimatePoints = routePoints;
+  if (!hasRoadRoute) {
     const fallbackPoints = [];
     const sLat = Number(ride?.startLat);
     const sLng = Number(ride?.startLng);
@@ -157,20 +189,21 @@ export const resolveRideRouteData = (ride) => {
       }
     }
 
-    routePoints = fallbackPoints;
+    estimatePoints = fallbackPoints;
   }
 
-  const encodedPolyline =
-    storedPolyline || (routePoints.length >= 2 ? encodePolyline(routePoints) : '');
+  const encodedPolyline = hasRoadRoute
+    ? storedPolyline || encodePolyline(routePoints)
+    : '';
 
   let distanceKm = ride?.route?.distanceKm !== undefined ? Number(ride.route.distanceKm) : 0;
-  if (!distanceKm && routePoints.length >= 2) {
-    for (let i = 1; i < routePoints.length; i++) {
+  if (!distanceKm && estimatePoints.length >= 2) {
+    for (let i = 1; i < estimatePoints.length; i++) {
       distanceKm += haversineDistanceKm(
-        routePoints[i - 1].latitude,
-        routePoints[i - 1].longitude,
-        routePoints[i].latitude,
-        routePoints[i].longitude
+        estimatePoints[i - 1].latitude,
+        estimatePoints[i - 1].longitude,
+        estimatePoints[i].latitude,
+        estimatePoints[i].longitude
       );
     }
     distanceKm = Number(distanceKm.toFixed(2));
@@ -188,6 +221,7 @@ export const resolveRideRouteData = (ride) => {
     polyline: encodedPolyline,
     routePoints,
     waypoints: routePoints,
+    hasRoadRoute,
     distanceKm,
     durationMinutes,
   };

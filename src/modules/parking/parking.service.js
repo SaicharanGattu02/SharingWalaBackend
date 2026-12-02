@@ -1,5 +1,17 @@
 import { prisma } from '../../config/db.js';
 import { ApiError } from '../../utils/apiError.js';
+import { createNotification } from '../notification/notification.service.js';
+
+const HOUR_MS = 60 * 60 * 1000;
+/** Longest stay one booking can reach, extensions included. */
+export const MAX_BOOKING_HOURS = 168;
+/** Most hours one extension can add. */
+export const MAX_EXTEND_HOURS = 12;
+/** Bookings may start a little in the past to absorb clock skew between phone and server. */
+const START_SKEW_MS = 5 * 60 * 1000;
+
+const ownerSelect = { select: { id: true, displayName: true, phone: true } };
+const customerSelect = { select: { id: true, displayName: true } };
 
 const toRadians = (deg) => (deg * Math.PI) / 180;
 
@@ -14,6 +26,69 @@ const haversineKm = (lat1, lon1, lat2, lon2) => {
       Math.sin(dLon / 2) *
       Math.sin(dLon / 2);
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+};
+
+const money = (n) => `₹${Number(n).toFixed(Number.isInteger(Number(n)) ? 0 : 2)}`;
+const hoursLabel = (h) => `${h} hr${h === 1 ? '' : 's'}`;
+
+/** When a booking ends. endAt is stored; older rows fall back to start + duration. */
+export const bookingEnd = (b) =>
+  b.endAt
+    ? new Date(b.endAt)
+    : new Date(new Date(b.bookingDate).getTime() + Number(b.durationHours || 1) * HOUR_MS);
+
+/** Sends a notification without letting a delivery failure break the request. */
+const notify = (payload) => {
+  createNotification(payload).catch((err) =>
+    console.warn('[Parking] Notification failed:', err.message)
+  );
+};
+
+/**
+ * Confirmed bookings on a slot that overlap [start, end), optionally ignoring one.
+ * The look-back covers the longest possible booking: the old 24-hour window
+ * missed multi-day bookings and allowed double-booking over them.
+ */
+const findOverlapping = async (db, slotId, start, end, excludeId = null) => {
+  const rows = await db.parkingBooking.findMany({
+    where: {
+      slotId,
+      status: 'CONFIRMED',
+      bookingDate: { lt: end, gte: new Date(start.getTime() - MAX_BOOKING_HOURS * HOUR_MS) },
+      ...(excludeId ? { id: { not: excludeId } } : {}),
+    },
+    select: { id: true, bookingDate: true, durationHours: true, endAt: true, vehicleType: true },
+    orderBy: { bookingDate: 'asc' },
+  });
+  return rows.filter((b) => new Date(b.bookingDate) < end && bookingEnd(b) > start);
+};
+
+/**
+ * Locks the slot row for the rest of the transaction, so two requests for the
+ * same hours can't both pass the overlap check and double-book the space.
+ */
+const lockSlot = (tx, slotId) =>
+  tx.$queryRaw`SELECT id FROM parking_slots WHERE id = ${slotId} FOR UPDATE`;
+
+/**
+ * How many hours a booking can still be extended by: up to the next booking
+ * on the same slot, MAX_EXTEND_HOURS per extension and MAX_BOOKING_HOURS overall.
+ */
+export const maxExtensionHours = async (db, booking) => {
+  const end = bookingEnd(booking);
+  const cap = Math.min(MAX_EXTEND_HOURS, MAX_BOOKING_HOURS - Number(booking.durationHours || 0));
+  if (cap <= 0) return { maxHours: 0, nextBookingAt: null };
+  const next = await findOverlapping(
+    db,
+    booking.slotId,
+    end,
+    new Date(end.getTime() + cap * HOUR_MS),
+    booking.id
+  );
+  if (next.length === 0) return { maxHours: cap, nextBookingAt: null };
+  const nextStart = new Date(next[0].bookingDate);
+  const gap = Math.floor((nextStart.getTime() - end.getTime()) / HOUR_MS);
+  return { maxHours: Math.max(0, Math.min(cap, gap)), nextBookingAt: nextStart };
 };
 
 const formatSlot = (slot, userLat = null, userLng = null) => {
@@ -43,9 +118,22 @@ const formatSlot = (slot, userLat = null, userLng = null) => {
   };
 };
 
-const formatBooking = (booking) => {
+const formatBooking = (booking, now = new Date()) => {
   const slot = booking.slot;
   const images = Array.isArray(slot?.images) ? slot.images : [];
+  const start = new Date(booking.bookingDate);
+  const end = bookingEnd(booking);
+  const totalAmount = Number(booking.totalAmount);
+  const extensionAmount = Number(booking.extensionAmount || 0);
+  const isConfirmed = booking.status === 'CONFIRMED';
+  const phase = !isConfirmed
+    ? booking.status.toLowerCase()
+    : now >= end
+    ? 'ended'
+    : now >= start
+    ? 'active'
+    : 'upcoming';
+
   return {
     id: booking.id,
     slotId: booking.slotId,
@@ -54,16 +142,40 @@ const formatBooking = (booking) => {
     slotImage: images.length > 0 ? images[0] : null,
     ownerName: slot?.owner?.displayName || 'Parking Host',
     ownerPhone: '',
+    customerName: booking.user?.displayName || null,
     latitude: slot ? Number(slot.latitude) : 0,
     longitude: slot ? Number(slot.longitude) : 0,
     vehicleType: booking.vehicleType,
     bookingDate: booking.bookingDate,
+    endAt: end.toISOString(),
     durationHours: booking.durationHours,
+    extendedHours: Number(booking.extendedHours || 0),
     pricePerHour: Number(booking.pricePerHour),
-    totalAmount: Number(booking.totalAmount),
+    baseAmount: Number((totalAmount - extensionAmount).toFixed(2)),
+    extensionAmount,
+    totalAmount,
     status: booking.status.toLowerCase(),
+    phase,
+    canExtend: isConfirmed && now < end,
+    extensions: Array.isArray(booking.extensions)
+      ? booking.extensions.map((e) => ({
+          id: e.id,
+          hours: e.hours,
+          pricePerHour: Number(e.pricePerHour),
+          amount: Number(e.amount),
+          previousEndAt: e.previousEndAt,
+          newEndAt: e.newEndAt,
+          createdAt: e.createdAt,
+        }))
+      : [],
     createdAt: booking.createdAt,
   };
+};
+
+const bookingInclude = {
+  slot: { include: { owner: ownerSelect } },
+  user: customerSelect,
+  extensions: { orderBy: { createdAt: 'asc' } },
 };
 
 export const listNearbySlots = async ({ lat, lng, query, vehicleType }) => {
@@ -74,7 +186,7 @@ export const listNearbySlots = async ({ lat, lng, query, vehicleType }) => {
 
   const slots = await prisma.parkingSlot.findMany({
     include: {
-      owner: { select: { id: true, displayName: true, phone: true } },
+      owner: ownerSelect,
     },
     orderBy: [{ isAvailable: 'desc' }, { createdAt: 'desc' }],
   });
@@ -104,14 +216,27 @@ export const listNearbySlots = async ({ lat, lng, query, vehicleType }) => {
 };
 
 export const getMySlots = async (userId) => {
+  const now = new Date();
   const slots = await prisma.parkingSlot.findMany({
     where: { ownerId: userId },
     include: {
-      owner: { select: { id: true, displayName: true, phone: true } },
+      owner: ownerSelect,
+      bookings: {
+        where: { status: 'CONFIRMED' },
+        select: { bookingDate: true, durationHours: true, endAt: true },
+      },
     },
     orderBy: { createdAt: 'desc' },
   });
-  return slots.map((s) => formatSlot(s));
+  return slots.map((s) => {
+    const live = s.bookings.filter((b) => bookingEnd(b) > now);
+    return {
+      ...formatSlot(s),
+      // Bookings that are parked now or still to come, for the owner's card.
+      activeBookingCount: live.filter((b) => new Date(b.bookingDate) <= now).length,
+      upcomingBookingCount: live.filter((b) => new Date(b.bookingDate) > now).length,
+    };
+  });
 };
 
 export const createSlot = async (userId, payload) => {
@@ -129,7 +254,7 @@ export const createSlot = async (userId, payload) => {
       isAvailable: payload.isAvailable ?? true,
     },
     include: {
-      owner: { select: { id: true, displayName: true, phone: true } },
+      owner: ownerSelect,
     },
   });
   return formatSlot(created);
@@ -158,7 +283,7 @@ export const updateSlot = async (userId, slotId, payload) => {
       ...(payload.isAvailable !== undefined ? { isAvailable: payload.isAvailable } : {}),
     },
     include: {
-      owner: { select: { id: true, displayName: true, phone: true } },
+      owner: ownerSelect,
     },
   });
   return formatSlot(updated);
@@ -170,6 +295,21 @@ export const deleteSlot = async (userId, slotId) => {
   if (existing.ownerId !== userId) {
     throw new ApiError(403, 'You can only delete your own parking slots');
   }
+  // Deleting cascades to bookings: drivers with a current or upcoming booking
+  // would silently lose it. The owner can pause the space instead.
+  const live = await findOverlapping(
+    prisma,
+    slotId,
+    new Date(),
+    new Date(Date.now() + 10 * 365 * 24 * HOUR_MS)
+  );
+  if (live.length > 0) {
+    throw new ApiError(
+      400,
+      `This space has ${live.length} active or upcoming booking${live.length === 1 ? '' : 's'}. ` +
+        'Pause it to stop new bookings, and delete it once those are over.'
+    );
+  }
   await prisma.parkingSlot.delete({ where: { id: slotId } });
   return { id: slotId };
 };
@@ -177,62 +317,73 @@ export const deleteSlot = async (userId, slotId) => {
 export const getMyBookings = async (userId) => {
   const bookings = await prisma.parkingBooking.findMany({
     where: { userId },
-    include: {
-      slot: {
-        include: {
-          owner: { select: { id: true, displayName: true, phone: true } },
-        },
-      },
-    },
+    include: bookingInclude,
     orderBy: { createdAt: 'desc' },
   });
-  return bookings.map(formatBooking);
+  const now = new Date();
+  return bookings.map((b) => formatBooking(b, now));
 };
 
-export const getSlotAvailability = async (slotId, dateStr) => {
+/** Bookings on one of the owner's slots: who parks when, and what they pay. */
+export const getSlotBookings = async (userId, slotId) => {
+  const slot = await prisma.parkingSlot.findUnique({ where: { id: slotId } });
+  if (!slot) throw new ApiError(404, 'Parking slot not found');
+  if (slot.ownerId !== userId) {
+    throw new ApiError(403, 'You can only view bookings for your own parking slots');
+  }
+  const bookings = await prisma.parkingBooking.findMany({
+    where: { slotId },
+    include: bookingInclude,
+    orderBy: { bookingDate: 'desc' },
+    take: 100,
+  });
+  const now = new Date();
+  return bookings.map((b) => formatBooking(b, now));
+};
+
+/**
+ * Booked hours of one day on a slot.
+ *
+ * `tzOffset` is the phone's UTC offset in minutes (IST = 330). With it the
+ * day and hour numbers are the user's own; without it the server's timezone
+ * is used, as before.
+ */
+export const getSlotAvailability = async (slotId, dateStr, tzOffsetRaw) => {
   const slot = await prisma.parkingSlot.findUnique({ where: { id: slotId } });
   if (!slot) throw new ApiError(404, 'Parking slot not found');
 
-  const target = dateStr ? new Date(dateStr) : new Date();
-  if (Number.isNaN(target.getTime())) {
-    throw new ApiError(400, 'Invalid date');
+  const tzOffset = Number(tzOffsetRaw);
+  const hasTz =
+    tzOffsetRaw !== undefined && tzOffsetRaw !== '' && Number.isFinite(tzOffset) && Math.abs(tzOffset) <= 14 * 60;
+  const dayMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || ''));
+
+  let dayStart;
+  if (hasTz && dayMatch) {
+    const [, y, m, d] = dayMatch.map(Number);
+    dayStart = new Date(Date.UTC(y, m - 1, d) - tzOffset * 60 * 1000);
+  } else {
+    const target = dateStr ? new Date(dateStr) : new Date();
+    if (Number.isNaN(target.getTime())) {
+      throw new ApiError(400, 'Invalid date');
+    }
+    dayStart = new Date(target.getFullYear(), target.getMonth(), target.getDate(), 0, 0, 0, 0);
   }
+  const dayEnd = new Date(dayStart.getTime() + 24 * HOUR_MS);
 
-  const dayStart = new Date(target.getFullYear(), target.getMonth(), target.getDate(), 0, 0, 0, 0);
-  const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
-  const queryStart = new Date(dayStart.getTime() - 24 * 60 * 60 * 1000);
-
-  const bookings = await prisma.parkingBooking.findMany({
-    where: {
-      slotId,
-      status: 'CONFIRMED',
-      bookingDate: { gte: queryStart, lt: dayEnd },
-    },
-    select: {
-      id: true,
-      bookingDate: true,
-      durationHours: true,
-      vehicleType: true,
-    },
-    orderBy: { bookingDate: 'asc' },
-  });
+  const bookings = await findOverlapping(prisma, slotId, dayStart, dayEnd);
 
   const bookedHoursSet = new Set();
   const bookedRanges = [];
 
   for (const b of bookings) {
     const start = new Date(b.bookingDate);
-    const end = new Date(start.getTime() + Number(b.durationHours || 1) * 60 * 60 * 1000);
-    if (end <= dayStart || start >= dayEnd) continue;
-
+    const end = bookingEnd(b);
     const clampedStart = start < dayStart ? dayStart : start;
     const clampedEnd = end > dayEnd ? dayEnd : end;
-    const startHour = clampedStart.getHours();
-    const endHour = clampedEnd.getHours() === 0 && clampedEnd.getTime() === dayEnd.getTime()
-      ? 24
-      : Math.ceil((clampedEnd.getTime() - dayStart.getTime()) / (60 * 60 * 1000));
+    const startHour = Math.floor((clampedStart.getTime() - dayStart.getTime()) / HOUR_MS);
+    const endHour = Math.min(24, Math.ceil((clampedEnd.getTime() - dayStart.getTime()) / HOUR_MS));
 
-    for (let h = startHour; h < Math.min(24, endHour); h++) {
+    for (let h = startHour; h < endHour; h++) {
       bookedHoursSet.add(h);
     }
 
@@ -248,7 +399,7 @@ export const getSlotAvailability = async (slotId, dateStr) => {
 
   return {
     slotId,
-    date: dayStart.toISOString().slice(0, 10),
+    date: dayMatch ? dayMatch[0] : dayStart.toISOString().slice(0, 10),
     isAvailable: Boolean(slot.isAvailable),
     bookedHours: Array.from(bookedHoursSet).sort((a, b) => a - b),
     bookedRanges,
@@ -260,38 +411,35 @@ export const bookSlot = async (userId, { slotId, vehicleType, bookingDate, durat
   if (Number.isNaN(reqStart.getTime())) {
     throw new ApiError(400, 'Invalid booking date');
   }
-  const hours = Math.max(1, Number(durationHours) || 1);
-  const reqEnd = new Date(reqStart.getTime() + hours * 60 * 60 * 1000);
+  if (reqStart.getTime() < Date.now() - START_SKEW_MS) {
+    throw new ApiError(400, 'That start time has already passed. Please pick a later time.');
+  }
+  const hours = Math.min(MAX_BOOKING_HOURS, Math.max(1, Number(durationHours) || 1));
+  const reqEnd = new Date(reqStart.getTime() + hours * HOUR_MS);
+  const vt = String(vehicleType).toLowerCase();
 
-  return prisma.$transaction(async (tx) => {
+  const booking = await prisma.$transaction(async (tx) => {
+    await lockSlot(tx, slotId);
     const slot = await tx.parkingSlot.findUnique({
       where: { id: slotId },
-      include: {
-        owner: { select: { id: true, displayName: true, phone: true } },
-      },
+      include: { owner: ownerSelect },
     });
     if (!slot) throw new ApiError(404, 'Parking slot not found');
+    if (slot.ownerId === userId) {
+      throw new ApiError(400, "You can't book your own parking space");
+    }
     if (!slot.isAvailable) {
       throw new ApiError(400, 'This parking slot is currently unavailable');
     }
+    const types = Array.isArray(slot.vehicleTypes)
+      ? slot.vehicleTypes.map((t) => String(t).toLowerCase())
+      : [];
+    if (types.length > 0 && !types.includes(vt)) {
+      throw new ApiError(400, `This space doesn't take a ${vt}. It accepts: ${types.join(', ')}.`);
+    }
 
-    const searchFrom = new Date(reqStart.getTime() - 24 * 60 * 60 * 1000);
-    const existingBookings = await tx.parkingBooking.findMany({
-      where: {
-        slotId: slot.id,
-        status: 'CONFIRMED',
-        bookingDate: { gte: searchFrom, lt: reqEnd },
-      },
-      select: { id: true, bookingDate: true, durationHours: true },
-    });
-
-    const conflict = existingBookings.find((b) => {
-      const bStart = new Date(b.bookingDate);
-      const bEnd = new Date(bStart.getTime() + Number(b.durationHours || 1) * 60 * 60 * 1000);
-      return bStart < reqEnd && bEnd > reqStart;
-    });
-
-    if (conflict) {
+    const conflicts = await findOverlapping(tx, slot.id, reqStart, reqEnd);
+    if (conflicts.length > 0) {
       throw new ApiError(
         409,
         'This parking slot is already booked for the selected date and time. Please choose another time slot.'
@@ -301,28 +449,149 @@ export const bookSlot = async (userId, { slotId, vehicleType, bookingDate, durat
     const pricePerHour = Number(slot.pricePerHour);
     const totalAmount = pricePerHour * hours;
 
-    const booking = await tx.parkingBooking.create({
+    return tx.parkingBooking.create({
       data: {
         slotId: slot.id,
         userId,
-        vehicleType: String(vehicleType).toLowerCase(),
+        vehicleType: vt,
         bookingDate: reqStart,
         durationHours: hours,
+        endAt: reqEnd,
         pricePerHour,
         totalAmount,
         status: 'CONFIRMED',
       },
-      include: {
-        slot: {
-          include: {
-            owner: { select: { id: true, displayName: true, phone: true } },
-          },
-        },
+      include: bookingInclude,
+    });
+  });
+
+  notify({
+    userId: booking.slot.ownerId,
+    type: 'PARKING_UPDATE',
+    title: 'New parking booking',
+    message: `${booking.user?.displayName || 'A driver'} booked ${booking.slot.title} for ${hoursLabel(hours)} (${money(booking.totalAmount)}).`,
+    data: { route: '/parking/my', bookingId: booking.id, slotId: booking.slotId, tab: 'spaces' },
+  });
+
+  return formatBooking(booking);
+};
+
+/** Extension choices for a booking: 1..maxHours, each with its price and new end. */
+export const getExtensionOptions = async (userId, bookingId) => {
+  const booking = await prisma.parkingBooking.findUnique({ where: { id: bookingId } });
+  if (!booking) throw new ApiError(404, 'Parking booking not found');
+  if (booking.userId !== userId) {
+    throw new ApiError(403, 'You can only extend your own bookings');
+  }
+  const end = bookingEnd(booking);
+  const pricePerHour = Number(booking.pricePerHour);
+  const open = booking.status === 'CONFIRMED' && end > new Date();
+  const { maxHours, nextBookingAt } = open
+    ? await maxExtensionHours(prisma, booking)
+    : { maxHours: 0, nextBookingAt: null };
+
+  return {
+    bookingId,
+    canExtend: open && maxHours > 0,
+    reason: !open
+      ? 'This parking session has already ended.'
+      : maxHours === 0
+      ? 'The space is booked right after your time, so it cannot be extended.'
+      : null,
+    currentEndAt: end.toISOString(),
+    pricePerHour,
+    maxHours,
+    nextBookingAt: nextBookingAt ? nextBookingAt.toISOString() : null,
+    options: Array.from({ length: maxHours }, (_, i) => {
+      const hours = i + 1;
+      return {
+        hours,
+        amount: Number((pricePerHour * hours).toFixed(2)),
+        newEndAt: new Date(end.getTime() + hours * HOUR_MS).toISOString(),
+      };
+    }),
+  };
+};
+
+/**
+ * Adds hours to a confirmed booking at the booking's hourly rate. The extra
+ * amount is added to the booking total and recorded as an extension. The
+ * reminder is re-armed for the new end time.
+ */
+export const extendBooking = async (userId, bookingId, { hours }) => {
+  const addHours = Number(hours);
+  if (!Number.isInteger(addHours) || addHours < 1 || addHours > MAX_EXTEND_HOURS) {
+    throw new ApiError(400, `Choose between 1 and ${MAX_EXTEND_HOURS} hours`);
+  }
+
+  const { updated, extension } = await prisma.$transaction(async (tx) => {
+    const existing = await tx.parkingBooking.findUnique({ where: { id: bookingId } });
+    if (!existing) throw new ApiError(404, 'Parking booking not found');
+    if (existing.userId !== userId) {
+      throw new ApiError(403, 'You can only extend your own bookings');
+    }
+    await lockSlot(tx, existing.slotId);
+    // Re-read under the lock: the reminder job or another request may have changed it.
+    const booking = await tx.parkingBooking.findUnique({ where: { id: bookingId } });
+    const end = bookingEnd(booking);
+    if (booking.status !== 'CONFIRMED' || end <= new Date()) {
+      throw new ApiError(400, 'This parking session has already ended and can no longer be extended.');
+    }
+
+    const { maxHours, nextBookingAt } = await maxExtensionHours(tx, booking);
+    if (addHours > maxHours) {
+      if (maxHours === 0) {
+        throw new ApiError(
+          409,
+          nextBookingAt
+            ? 'The space is booked right after your time, so it cannot be extended.'
+            : `This booking has reached the ${MAX_BOOKING_HOURS}-hour limit.`
+        );
+      }
+      throw new ApiError(
+        409,
+        `You can extend by up to ${hoursLabel(maxHours)}${nextBookingAt ? ': the space is booked after that' : ''}.`
+      );
+    }
+
+    const pricePerHour = Number(booking.pricePerHour);
+    const amount = Number((pricePerHour * addHours).toFixed(2));
+    const newEnd = new Date(end.getTime() + addHours * HOUR_MS);
+
+    const extension = await tx.parkingBookingExtension.create({
+      data: {
+        bookingId,
+        hours: addHours,
+        pricePerHour,
+        amount,
+        previousEndAt: end,
+        newEndAt: newEnd,
       },
     });
-
-    return formatBooking(booking);
+    const updated = await tx.parkingBooking.update({
+      where: { id: bookingId },
+      data: {
+        durationHours: { increment: addHours },
+        extendedHours: { increment: addHours },
+        extensionAmount: { increment: amount },
+        totalAmount: { increment: amount },
+        endAt: newEnd,
+        reminderSentAt: null,
+      },
+      include: bookingInclude,
+    });
+    return { updated, extension };
   });
+
+  notify({
+    userId: updated.slot.ownerId,
+    type: 'PARKING_UPDATE',
+    title: 'Parking extended',
+    message: `${updated.user?.displayName || 'The driver'} extended their parking at ${updated.slot.title} by ${hoursLabel(extension.hours)} (+${money(extension.amount)}).`,
+    data: { route: '/parking/my', bookingId: updated.id, slotId: updated.slotId, tab: 'spaces' },
+  });
+
+  return formatBooking(updated);
 };
 
 export const cancelBooking = async (userId, bookingId) => {
@@ -334,17 +603,22 @@ export const cancelBooking = async (userId, bookingId) => {
   if (existing.status === 'CANCELLED') {
     throw new ApiError(400, 'Booking is already cancelled');
   }
+  if (existing.status === 'COMPLETED' || bookingEnd(existing) <= new Date()) {
+    throw new ApiError(400, 'This parking session has already ended');
+  }
 
   const updated = await prisma.parkingBooking.update({
     where: { id: bookingId },
     data: { status: 'CANCELLED' },
-    include: {
-      slot: {
-        include: {
-          owner: { select: { id: true, displayName: true, phone: true } },
-        },
-      },
-    },
+    include: bookingInclude,
+  });
+
+  notify({
+    userId: updated.slot.ownerId,
+    type: 'PARKING_UPDATE',
+    title: 'Parking booking cancelled',
+    message: `${updated.user?.displayName || 'A driver'} cancelled their booking at ${updated.slot.title}. Those hours are free again.`,
+    data: { route: '/parking/my', bookingId: updated.id, slotId: updated.slotId, tab: 'spaces' },
   });
 
   return formatBooking(updated);

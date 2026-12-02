@@ -12,6 +12,7 @@ import {
   geocodePlaceName,
   haversineDistanceKm,
   resolveRideRouteData,
+  selectLiveTripStops,
 } from '../../utils/polyline.js';
 
 // Real coordinate or 0 (= unknown). Never substitute a made-up location —
@@ -1782,13 +1783,14 @@ export const startTrip = async (userId, rideId, options = {}) => {
   const uniqueBookings = Array.from(latestBookingsMap.values());
 
   let totalFareCollected = 0;
-  const confirmedPassengers = uniqueBookings
-    .filter(
-      (b) =>
-        b.status === 'ACCEPTED' ||
-        b.status === 'COMPLETED' ||
-        (b.passengerNotes && b.passengerNotes.includes('[ONBOARD]'))
-    )
+  const activeBookingRows = uniqueBookings.filter(
+    (b) =>
+      b.status === 'ACCEPTED' ||
+      b.status === 'COMPLETED' ||
+      (b.passengerNotes && b.passengerNotes.includes('[ONBOARD]'))
+  );
+  const liveStops = selectLiveTripStops(currentRide.stops, activeBookingRows);
+  const confirmedPassengers = activeBookingRows
     .map((b) => {
       const isCompleted = b.status === 'COMPLETED';
       const isOnboard = !isCompleted && Boolean(b.passengerNotes && b.passengerNotes.includes('[ONBOARD]'));
@@ -1868,6 +1870,7 @@ export const startTrip = async (userId, rideId, options = {}) => {
     polyline: routeData.polyline,
     routePoints: routeData.routePoints,
     waypoints: routeData.waypoints,
+    hasRoadRoute: routeData.hasRoadRoute,
     distanceKm: routeData.distanceKm,
     durationMinutes: routeData.durationMinutes,
     route: {
@@ -1898,7 +1901,7 @@ export const startTrip = async (userId, rideId, options = {}) => {
     totalFareCollected,
     passengers: confirmedPassengers,
     passengerCount: confirmedPassengers.length,
-    stops: currentRide.stops.map((s) => ({
+    stops: liveStops.map((s) => ({
       id: s.id,
       name: s.name,
       type: s.stopType,
@@ -2219,6 +2222,49 @@ export const updateOfferedRide = async (userId, rideId, data) => {
       },
     });
 
+    // The stored road route belongs to the old pickup / destination. Keeping it
+    // after they move made live tracking draw the previous road. Replace it with
+    // the route the app sent, or drop it so clients compute the new one.
+    const moved = (a, b) => Math.abs(Number(a) - Number(b)) > 1e-6;
+    const coordsChanged =
+      moved(originLat, ride.startLat) || moved(originLng, ride.startLng) ||
+      moved(destLat, ride.endLat) || moved(destLng, ride.endLng);
+    const newPolyline = typeof data.encodedPolyline === 'string' ? data.encodedPolyline.trim() : '';
+    const newRoutePoints = newPolyline ? decodePolyline(newPolyline) : [];
+    if (coordsChanged || newRoutePoints.length >= 2) {
+      await tx.rideRoute.deleteMany({ where: { rideId } });
+      if (newRoutePoints.length >= 2) {
+        let distanceKm = Number(data.distanceKm);
+        if (!Number.isFinite(distanceKm) || distanceKm <= 0) {
+          distanceKm = 0;
+          for (let i = 1; i < newRoutePoints.length; i++) {
+            const a = newRoutePoints[i - 1];
+            const b = newRoutePoints[i];
+            distanceKm += haversineDistanceKm(a.latitude, a.longitude, b.latitude, b.longitude);
+          }
+        }
+        const givenMinutes = Number(data.durationMinutes);
+        const durationMinutes = Number.isFinite(givenMinutes) && givenMinutes > 0
+          ? Math.round(givenMinutes)
+          : Math.max(5, Math.round((distanceKm / 30) * 60));
+        await tx.rideRoute.create({
+          data: {
+            rideId,
+            distanceKm: Number(distanceKm.toFixed(2)),
+            durationMinutes,
+            encodedPolyline: newPolyline,
+            waypoints: {
+              create: newRoutePoints.map((pt, idx) => ({
+                sequence: idx + 1,
+                latitude: pt.latitude,
+                longitude: pt.longitude,
+              })),
+            },
+          },
+        });
+      }
+    }
+
     if (newPricePerSeat !== null) {
       await tx.ridePricing.upsert({
         where: { rideId },
@@ -2237,7 +2283,9 @@ export const updateOfferedRide = async (userId, rideId, data) => {
       });
     }
 
-    const startStop = ride.stops.find((s) => s.stopType === 'START' || s.sequence === 1);
+    // By type only: a passenger PICKUP can hold sequence 2 once stops are
+    // inserted before END, and must not be overwritten with the destination.
+    const startStop = ride.stops.find((s) => s.stopType === 'START');
     if (startStop) {
       await tx.rideStop.update({
         where: { id: startStop.id },
@@ -2250,7 +2298,7 @@ export const updateOfferedRide = async (userId, rideId, data) => {
       });
     }
 
-    const endStop = ride.stops.find((s) => s.stopType === 'END' || s.sequence === 2);
+    const endStop = ride.stops.find((s) => s.stopType === 'END');
     if (endStop) {
       await tx.rideStop.update({
         where: { id: endStop.id },

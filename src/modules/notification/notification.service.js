@@ -78,6 +78,18 @@ export const mapNotificationMetadata = (notif) => {
       iconName = 'schedule_rounded';
       iconColor = '#F59E0B';
       break;
+    case 'PARKING_REMINDER':
+      category = 'bookings';
+      route = '/parking/my';
+      iconName = 'timer_rounded';
+      iconColor = '#F59E0B';
+      break;
+    case 'PARKING_UPDATE':
+      category = 'bookings';
+      route = '/parking/my';
+      iconName = 'local_parking_rounded';
+      iconColor = '#10B981';
+      break;
     case 'RIDE_CANCELLED':
     case 'TRIP_CANCELLED':
       category = 'rides';

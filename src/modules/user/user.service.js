@@ -7,7 +7,7 @@ import { sendRideNotificationPush } from '../../config/firebase.js';
 import { toAbsoluteUrl, getServerBaseUrl } from '../../utils/urlHelper.js';
 import { createNotification } from '../notification/notification.service.js';
 import { getLiveTripState } from '../rider/trip.socket.js';
-import { resolveRideRouteData, geocodePlaceName, haversineDistanceKm } from '../../utils/polyline.js';
+import { resolveRideRouteData, selectLiveTripStops, geocodePlaceName, haversineDistanceKm } from '../../utils/polyline.js';
 
 const defaultMockRides = [
   {
@@ -1343,63 +1343,8 @@ export const requestSeatOnRide = async (
       throw new ApiError(400, `Not enough seats available. Only ${ride.availableSeats} remaining.`);
     }
 
-    const stops = await tx.rideStop.findMany({
-      where: { rideId },
-      orderBy: { sequence: 'asc' },
-    });
-    const startStop = stops.find((s) => s.stopType === 'START' || s.sequence === 1) || stops[0];
-    const endStop = stops.find((s) => s.stopType === 'END' || s.sequence === stops.length) || stops[stops.length - 1];
-
-    let maxSeq = stops.reduce((max, s) => Math.max(max, Number(s.sequence || 0)), 0);
-
-    let resolvedPickupStop = pickupStopId ? stops.find((s) => s.id === pickupStopId) : null;
-    if (!resolvedPickupStop && (pickupPoint || (Number.isFinite(Number(pickupLat)) && Number.isFinite(Number(pickupLng))))) {
-      const pLat = Number.isFinite(Number(pickupLat)) ? Number(pickupLat) : Number(ride.startLat);
-      const pLng = Number.isFinite(Number(pickupLng)) ? Number(pickupLng) : Number(ride.startLng);
-      const pName = (pickupPoint || startStop?.name || ride.startLocationName).trim();
-      if (pName !== startStop?.name || pLat !== Number(startStop?.latitude) || pLng !== Number(startStop?.longitude)) {
-        maxSeq += 1;
-        resolvedPickupStop = await tx.rideStop.create({
-          data: {
-            rideId,
-            stopType: 'PICKUP',
-            name: pName,
-            latitude: pLat,
-            longitude: pLng,
-            sequence: maxSeq,
-            estimatedArrivalAt: ride.departureAt,
-          },
-        });
-      }
-    }
-    if (!resolvedPickupStop) resolvedPickupStop = startStop;
-
-    let resolvedDropoffStop = dropoffStopId ? stops.find((s) => s.id === dropoffStopId) : null;
-    if (!resolvedDropoffStop && (dropoffPoint || (Number.isFinite(Number(dropoffLat)) && Number.isFinite(Number(dropoffLng))))) {
-      const dLat = Number.isFinite(Number(dropoffLat)) ? Number(dropoffLat) : Number(ride.endLat);
-      const dLng = Number.isFinite(Number(dropoffLng)) ? Number(dropoffLng) : Number(ride.endLng);
-      const dName = (dropoffPoint || endStop?.name || ride.endLocationName).trim();
-      if (dName !== endStop?.name || dLat !== Number(endStop?.latitude) || dLng !== Number(endStop?.longitude)) {
-        maxSeq += 1;
-        resolvedDropoffStop = await tx.rideStop.create({
-          data: {
-            rideId,
-            stopType: 'DROPOFF',
-            name: dName,
-            latitude: dLat,
-            longitude: dLng,
-            sequence: maxSeq,
-            estimatedArrivalAt: ride.estimatedArrivalAt,
-          },
-        });
-      }
-    }
-    if (!resolvedDropoffStop) resolvedDropoffStop = endStop;
-
-    const pricePerSeat = ride.pricing ? Number(ride.pricing.costPerSeat ?? 45.0) : 45.0;
-    const totalFare = pricePerSeat * seats;
-
-    // Check if passenger already has an active booking on this ride
+    // Check for an existing active booking before creating any stops; a repeat
+    // request used to add another pickup/drop pair to the ride's route each time.
     const existingActive = await tx.booking.findFirst({
       where: {
         rideId,
@@ -1421,6 +1366,77 @@ export const requestSeatOnRide = async (
         message: 'Your seat request is already pending with the host.',
       };
     }
+
+    const stops = await tx.rideStop.findMany({
+      where: { rideId },
+      orderBy: { sequence: 'asc' },
+    });
+    // Identify START / END by type first: once passenger stops are inserted,
+    // sequence numbers alone no longer say which stop is the destination.
+    const startStop = stops.find((s) => s.stopType === 'START') || stops[0];
+    const endStop = stops.find((s) => s.stopType === 'END') || stops[stops.length - 1];
+
+    let maxSeq = stops.reduce((max, s) => Math.max(max, Number(s.sequence || 0)), 0);
+
+    // New PICKUP / DROPOFF stops take END's slot and END moves to the new last
+    // slot, so the stop list always reads START → passenger stops → END.
+    // (Appending after END made the trip route go to the destination first.)
+    const nextStopSequence = async () => {
+      maxSeq += 1;
+      if (!endStop || endStop.stopType !== 'END') return maxSeq;
+      const slot = Number(endStop.sequence);
+      // ride_stops has a unique (rideId, sequence) index: free the slot first.
+      await tx.rideStop.update({ where: { id: endStop.id }, data: { sequence: maxSeq } });
+      endStop.sequence = maxSeq;
+      return slot;
+    };
+
+    let resolvedPickupStop = pickupStopId ? stops.find((s) => s.id === pickupStopId) : null;
+    if (!resolvedPickupStop && (pickupPoint || (Number.isFinite(Number(pickupLat)) && Number.isFinite(Number(pickupLng))))) {
+      const pLat = Number.isFinite(Number(pickupLat)) ? Number(pickupLat) : Number(ride.startLat);
+      const pLng = Number.isFinite(Number(pickupLng)) ? Number(pickupLng) : Number(ride.startLng);
+      const pName = (pickupPoint || startStop?.name || ride.startLocationName).trim();
+      if (pName !== startStop?.name || pLat !== Number(startStop?.latitude) || pLng !== Number(startStop?.longitude)) {
+        const pickupSeq = await nextStopSequence();
+        resolvedPickupStop = await tx.rideStop.create({
+          data: {
+            rideId,
+            stopType: 'PICKUP',
+            name: pName,
+            latitude: pLat,
+            longitude: pLng,
+            sequence: pickupSeq,
+            estimatedArrivalAt: ride.departureAt,
+          },
+        });
+      }
+    }
+    if (!resolvedPickupStop) resolvedPickupStop = startStop;
+
+    let resolvedDropoffStop = dropoffStopId ? stops.find((s) => s.id === dropoffStopId) : null;
+    if (!resolvedDropoffStop && (dropoffPoint || (Number.isFinite(Number(dropoffLat)) && Number.isFinite(Number(dropoffLng))))) {
+      const dLat = Number.isFinite(Number(dropoffLat)) ? Number(dropoffLat) : Number(ride.endLat);
+      const dLng = Number.isFinite(Number(dropoffLng)) ? Number(dropoffLng) : Number(ride.endLng);
+      const dName = (dropoffPoint || endStop?.name || ride.endLocationName).trim();
+      if (dName !== endStop?.name || dLat !== Number(endStop?.latitude) || dLng !== Number(endStop?.longitude)) {
+        const dropoffSeq = await nextStopSequence();
+        resolvedDropoffStop = await tx.rideStop.create({
+          data: {
+            rideId,
+            stopType: 'DROPOFF',
+            name: dName,
+            latitude: dLat,
+            longitude: dLng,
+            sequence: dropoffSeq,
+            estimatedArrivalAt: ride.estimatedArrivalAt,
+          },
+        });
+      }
+    }
+    if (!resolvedDropoffStop) resolvedDropoffStop = endStop;
+
+    const pricePerSeat = ride.pricing ? Number(ride.pricing.costPerSeat ?? 45.0) : 45.0;
+    const totalFare = pricePerSeat * seats;
 
     // Clean up any old rejected/cancelled bookings for this passenger on this ride to prevent duplicates
     await tx.booking.deleteMany({
@@ -2056,8 +2072,10 @@ export const getActiveRideTracking = async (userId, rideId) => {
       latestBookingsMap.set(b.passengerId, b);
     }
   }
-  const ridePassengers = Array.from(latestBookingsMap.values())
-    .filter((b) => b.status === 'ACCEPTED' || b.status === 'COMPLETED' || (b.passengerNotes && b.passengerNotes.includes('[ONBOARD]')))
+  const activeBookingRows = Array.from(latestBookingsMap.values())
+    .filter((b) => b.status === 'ACCEPTED' || b.status === 'COMPLETED' || (b.passengerNotes && b.passengerNotes.includes('[ONBOARD]')));
+  const liveStops = selectLiveTripStops(ride.stops, activeBookingRows);
+  const ridePassengers = activeBookingRows
     .map((b) => {
       const isCompleted = b.status === 'COMPLETED';
       const isOnboard = !isCompleted && Boolean(b.passengerNotes && b.passengerNotes.includes('[ONBOARD]'));
@@ -2161,6 +2179,7 @@ export const getActiveRideTracking = async (userId, rideId) => {
     polyline: routeData.polyline,
     routePoints: routeData.routePoints,
     waypoints: routeData.waypoints,
+    hasRoadRoute: routeData.hasRoadRoute,
     distanceKm: routeData.distanceKm,
     durationMinutes: routeData.durationMinutes,
     route: {
@@ -2198,10 +2217,10 @@ export const getActiveRideTracking = async (userId, rideId) => {
         updatedAt: last.timestamp || null,
       };
     })(),
-    pickupLocation: userBooking?.pickupStop?.name || ride.stops?.[0]?.name || ride.startLocationName,
-    pickupPoint: userBooking?.pickupStop?.name || ride.stops?.[0]?.name || ride.startLocationName,
-    dropLocation: userBooking?.dropoffStop?.name || ride.stops?.[ride.stops.length - 1]?.name || ride.endLocationName,
-    dropoffPoint: userBooking?.dropoffStop?.name || ride.stops?.[ride.stops.length - 1]?.name || ride.endLocationName,
+    pickupLocation: userBooking?.pickupStop?.name || liveStops[0]?.name || ride.startLocationName,
+    pickupPoint: userBooking?.pickupStop?.name || liveStops[0]?.name || ride.startLocationName,
+    dropLocation: userBooking?.dropoffStop?.name || liveStops[liveStops.length - 1]?.name || ride.endLocationName,
+    dropoffPoint: userBooking?.dropoffStop?.name || liveStops[liveStops.length - 1]?.name || ride.endLocationName,
     pickupLat: userBooking?.pickupStop?.latitude !== undefined ? Number(userBooking.pickupStop.latitude) : Number(ride.startLat),
     pickupLng: userBooking?.pickupStop?.longitude !== undefined ? Number(userBooking.pickupStop.longitude) : Number(ride.startLng),
     dropoffLat: userBooking?.dropoffStop?.latitude !== undefined ? Number(userBooking.dropoffStop.latitude) : Number(ride.endLat),
@@ -2214,11 +2233,11 @@ export const getActiveRideTracking = async (userId, rideId) => {
     isOnboard: userIsOnboard,
     isDroppedOff: userIsCompleted,
     otp: '4821',
-    meetingPoint: userBooking?.pickupStop?.name || ride.stops?.[0]?.name || ride.startLocationName,
+    meetingPoint: userBooking?.pickupStop?.name || liveStops[0]?.name || ride.startLocationName,
     passengers: ridePassengers,
     passengerCount: ridePassengers.length,
     nextStop,
-    stops: ride.stops.map((s) => ({
+    stops: liveStops.map((s) => ({
       id: s.id,
       name: s.name,
       type: s.stopType,

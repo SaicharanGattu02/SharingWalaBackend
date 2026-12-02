@@ -8,7 +8,7 @@ export const listNearbySlots = asyncHandler(async (req, res) => {
 });
 
 export const getSlotAvailability = asyncHandler(async (req, res) => {
-  const data = await parkingService.getSlotAvailability(req.params.id, req.query.date);
+  const data = await parkingService.getSlotAvailability(req.params.id, req.query.date, req.query.tzOffset);
   res.status(200).json(new ApiResponse(200, data, 'Slot availability fetched'));
 });
 
@@ -40,6 +40,21 @@ export const getMyBookings = asyncHandler(async (req, res) => {
 export const bookSlot = asyncHandler(async (req, res) => {
   const booking = await parkingService.bookSlot(req.user.id, req.body);
   res.status(201).json(new ApiResponse(201, booking, 'Parking booked successfully'));
+});
+
+export const getSlotBookings = asyncHandler(async (req, res) => {
+  const bookings = await parkingService.getSlotBookings(req.user.id, req.params.id);
+  res.status(200).json(new ApiResponse(200, bookings, 'Slot bookings fetched'));
+});
+
+export const getExtensionOptions = asyncHandler(async (req, res) => {
+  const data = await parkingService.getExtensionOptions(req.user.id, req.params.id);
+  res.status(200).json(new ApiResponse(200, data, 'Extension options fetched'));
+});
+
+export const extendBooking = asyncHandler(async (req, res) => {
+  const booking = await parkingService.extendBooking(req.user.id, req.params.id, req.body);
+  res.status(200).json(new ApiResponse(200, booking, `Parking extended by ${req.body.hours} hr`));
 });
 
 export const cancelBooking = asyncHandler(async (req, res) => {

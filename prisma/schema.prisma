@@ -182,6 +182,8 @@ enum NotificationType {
   TRIP_COMPLETED
   TRIP_MEETUP_ALERT
   CHAT_MESSAGE
+  PARKING_REMINDER
+  PARKING_UPDATE
 }
 
 enum JourneyTransportMode {
@@ -1327,15 +1329,41 @@ model ParkingBooking {
   pricePerHour  Decimal              @map("price_per_hour") @db.Decimal(10, 2)
   totalAmount   Decimal              @map("total_amount") @db.Decimal(10, 2)
   status        ParkingBookingStatus @default(CONFIRMED)
+  /// bookingDate + durationHours (durationHours includes extensions). Kept as a
+  /// column so the reminder job can query sessions about to end.
+  endAt           DateTime?          @map("end_at")
+  extendedHours   Int                @default(0) @map("extended_hours")
+  extensionAmount Decimal            @default(0) @map("extension_amount") @db.Decimal(10, 2)
+  /// When the "ends in 10 minutes" reminder went out; cleared on extension.
+  reminderSentAt  DateTime?          @map("reminder_sent_at")
   createdAt     DateTime             @default(now()) @map("created_at")
   updatedAt     DateTime             @updatedAt @map("updated_at")
 
   slot          ParkingSlot          @relation(fields: [slotId], references: [id], onDelete: Cascade)
   user          User                 @relation("ParkingUserBookings", fields: [userId], references: [id], onDelete: Cascade)
+  extensions    ParkingBookingExtension[]
 
   @@index([userId, createdAt])
   @@index([slotId, status])
+  @@index([status, endAt])
   @@map("parking_bookings")
+}
+
+/// One "extend my parking" purchase: hours added and what they cost.
+model ParkingBookingExtension {
+  id            String         @id @default(cuid())
+  bookingId     String         @map("booking_id")
+  hours         Int
+  pricePerHour  Decimal        @map("price_per_hour") @db.Decimal(10, 2)
+  amount        Decimal        @db.Decimal(10, 2)
+  previousEndAt DateTime       @map("previous_end_at")
+  newEndAt      DateTime       @map("new_end_at")
+  createdAt     DateTime       @default(now()) @map("created_at")
+
+  booking       ParkingBooking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([bookingId, createdAt])
+  @@map("parking_booking_extensions")
 }
 
 // ------------------------------------------------------------------------------

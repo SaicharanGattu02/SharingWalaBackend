@@ -7,6 +7,7 @@ import { autoMigrateDatabase } from './config/autoMigrate.js';
 import { initSocket } from './config/socket.js';
 import { registerChatSocketHandlers } from './modules/chat/chat.socket.js';
 import { registerTripSocketHandlers } from './modules/rider/trip.socket.js';
+import { startParkingScheduler, stopParkingScheduler } from './modules/parking/parking.scheduler.js';
 
 const getNetworkIp = () => {
   const interfaces = os.networkInterfaces();
@@ -39,6 +40,9 @@ const startServer = async () => {
     registerTripSocketHandlers(io, socket);
   });
 
+  // Parking reminders (10 min before end) and session completion.
+  startParkingScheduler();
+
   const networkIp = getNetworkIp();
 
   httpServer.on('error', (err) => {
@@ -64,6 +68,7 @@ const startServer = async () => {
   // Graceful shutdown handling
   const shutdown = async (signal) => {
     console.log(`\n🛑 Received ${signal}. Starting graceful shutdown...`);
+    stopParkingScheduler();
     httpServer.close(async () => {
       console.log('HTTP and WebSocket server closed.');
       await prisma.$disconnect();
