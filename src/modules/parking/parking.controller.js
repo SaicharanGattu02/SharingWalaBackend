@@ -8,7 +8,13 @@ export const listNearbySlots = asyncHandler(async (req, res) => {
 });
 
 export const getSlotAvailability = asyncHandler(async (req, res) => {
-  const data = await parkingService.getSlotAvailability(req.params.id, req.query.date, req.query.tzOffset);
+  const data = await parkingService.getSlotAvailability(
+    req.params.id,
+    req.query.date,
+    req.query.tzOffset,
+    req.query.startIso,
+    req.query.durationHours
+  );
   res.status(200).json(new ApiResponse(200, data, 'Slot availability fetched'));
 });
 

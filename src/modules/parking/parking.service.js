@@ -3,8 +3,10 @@ import { ApiError } from '../../utils/apiError.js';
 import { createNotification } from '../notification/notification.service.js';
 
 const HOUR_MS = 60 * 60 * 1000;
-/** Longest stay one booking can reach, extensions included. */
-export const MAX_BOOKING_HOURS = 168;
+const WEEK_HOURS = 7 * 24;
+const MONTH_HOURS = 30 * 24;
+/** Longest stay one booking can reach (up to 3 months = 2160 hrs). */
+export const MAX_BOOKING_HOURS = 2160;
 /** Most hours one extension can add. */
 export const MAX_EXTEND_HOURS = 12;
 /** Bookings may start a little in the past to absorb clock skew between phone and server. */
@@ -30,6 +32,17 @@ const haversineKm = (lat1, lon1, lat2, lon2) => {
 
 const money = (n) => `₹${Number(n).toFixed(Number.isInteger(Number(n)) ? 0 : 2)}`;
 const hoursLabel = (h) => `${h} hr${h === 1 ? '' : 's'}`;
+const planSummaryLabel = (planType, planCount, hours, discountPercent) => {
+  if (planType === 'weekly') {
+    const w = `${planCount} week${planCount === 1 ? '' : 's'}`;
+    return discountPercent > 0 ? `${w} (${discountPercent}% off)` : w;
+  }
+  if (planType === 'monthly') {
+    const m = `${planCount} month${planCount === 1 ? '' : 's'}`;
+    return discountPercent > 0 ? `${m} (${discountPercent}% off)` : m;
+  }
+  return hoursLabel(hours);
+};
 
 /** When a booking ends. endAt is stored; older rows fall back to start + duration. */
 export const bookingEnd = (b) =>
@@ -99,6 +112,18 @@ const formatSlot = (slot, userLat = null, userLng = null) => {
       ? Number(haversineKm(userLat, userLng, lat, lng).toFixed(2))
       : null;
 
+  const pricePerHour = Number(slot.pricePerHour);
+  const allowWeekly = slot.allowWeekly !== false;
+  const weeklyDiscountPercent = Number(slot.weeklyDiscountPercent ?? 15);
+  const allowMonthly = slot.allowMonthly !== false;
+  const monthlyDiscountPercent = Number(slot.monthlyDiscountPercent ?? 25);
+  const weeklyPrice = Number(
+    (pricePerHour * WEEK_HOURS * (1 - weeklyDiscountPercent / 100)).toFixed(2)
+  );
+  const monthlyPrice = Number(
+    (pricePerHour * MONTH_HOURS * (1 - monthlyDiscountPercent / 100)).toFixed(2)
+  );
+
   return {
     id: slot.id,
     ownerId: slot.ownerId,
@@ -109,7 +134,13 @@ const formatSlot = (slot, userLat = null, userLng = null) => {
     latitude: lat,
     longitude: lng,
     vehicleTypes: Array.isArray(slot.vehicleTypes) ? slot.vehicleTypes : ['car'],
-    pricePerHour: Number(slot.pricePerHour),
+    pricePerHour,
+    allowWeekly,
+    weeklyDiscountPercent,
+    weeklyPrice,
+    allowMonthly,
+    monthlyDiscountPercent,
+    monthlyPrice,
     images: Array.isArray(slot.images) ? slot.images : [],
     description: slot.description || '',
     isAvailable: Boolean(slot.isAvailable),
@@ -149,6 +180,13 @@ const formatBooking = (booking, now = new Date()) => {
     bookingDate: booking.bookingDate,
     endAt: end.toISOString(),
     durationHours: booking.durationHours,
+    planType: booking.planType || 'hourly',
+    planCount: Number(booking.planCount || booking.durationHours || 1),
+    discountPercent: Number(booking.discountPercent || 0),
+    originalAmount:
+      booking.originalAmount != null
+        ? Number(booking.originalAmount)
+        : Number((totalAmount - extensionAmount).toFixed(2)),
     extendedHours: Number(booking.extendedHours || 0),
     pricePerHour: Number(booking.pricePerHour),
     baseAmount: Number((totalAmount - extensionAmount).toFixed(2)),
@@ -249,6 +287,10 @@ export const createSlot = async (userId, payload) => {
       longitude: payload.longitude,
       vehicleTypes: payload.vehicleTypes.map((t) => String(t).toLowerCase()),
       pricePerHour: payload.pricePerHour,
+      allowWeekly: payload.allowWeekly ?? true,
+      weeklyDiscountPercent: payload.weeklyDiscountPercent ?? 15,
+      allowMonthly: payload.allowMonthly ?? true,
+      monthlyDiscountPercent: payload.monthlyDiscountPercent ?? 25,
       images: payload.images || [],
       description: payload.description || '',
       isAvailable: payload.isAvailable ?? true,
@@ -278,6 +320,14 @@ export const updateSlot = async (userId, slotId, payload) => {
         ? { vehicleTypes: payload.vehicleTypes.map((t) => String(t).toLowerCase()) }
         : {}),
       ...(payload.pricePerHour !== undefined ? { pricePerHour: payload.pricePerHour } : {}),
+      ...(payload.allowWeekly !== undefined ? { allowWeekly: payload.allowWeekly } : {}),
+      ...(payload.weeklyDiscountPercent !== undefined
+        ? { weeklyDiscountPercent: payload.weeklyDiscountPercent }
+        : {}),
+      ...(payload.allowMonthly !== undefined ? { allowMonthly: payload.allowMonthly } : {}),
+      ...(payload.monthlyDiscountPercent !== undefined
+        ? { monthlyDiscountPercent: payload.monthlyDiscountPercent }
+        : {}),
       ...(payload.images !== undefined ? { images: payload.images } : {}),
       ...(payload.description !== undefined ? { description: payload.description } : {}),
       ...(payload.isAvailable !== undefined ? { isAvailable: payload.isAvailable } : {}),
@@ -348,9 +398,33 @@ export const getSlotBookings = async (userId, slotId) => {
  * day and hour numbers are the user's own; without it the server's timezone
  * is used, as before.
  */
-export const getSlotAvailability = async (slotId, dateStr, tzOffsetRaw) => {
+export const getSlotAvailability = async (
+  slotId,
+  dateStr,
+  tzOffsetRaw,
+  startIsoRaw,
+  durationHoursRaw
+) => {
   const slot = await prisma.parkingSlot.findUnique({ where: { id: slotId } });
   if (!slot) throw new ApiError(404, 'Parking slot not found');
+
+  let rangeAvailable = null;
+  let conflict = null;
+  if (startIsoRaw && durationHoursRaw) {
+    const rStart = new Date(startIsoRaw);
+    const rHours = Math.min(MAX_BOOKING_HOURS, Math.max(1, Number(durationHoursRaw) || 1));
+    if (!Number.isNaN(rStart.getTime())) {
+      const rEnd = new Date(rStart.getTime() + rHours * HOUR_MS);
+      const overlapping = await findOverlapping(prisma, slotId, rStart, rEnd);
+      rangeAvailable = overlapping.length === 0;
+      if (overlapping.length > 0) {
+        conflict = {
+          startIso: new Date(overlapping[0].bookingDate).toISOString(),
+          endIso: bookingEnd(overlapping[0]).toISOString(),
+        };
+      }
+    }
+  }
 
   const tzOffset = Number(tzOffsetRaw);
   const hasTz =
@@ -403,10 +477,14 @@ export const getSlotAvailability = async (slotId, dateStr, tzOffsetRaw) => {
     isAvailable: Boolean(slot.isAvailable),
     bookedHours: Array.from(bookedHoursSet).sort((a, b) => a - b),
     bookedRanges,
+    ...(rangeAvailable !== null ? { rangeAvailable, conflict } : {}),
   };
 };
 
-export const bookSlot = async (userId, { slotId, vehicleType, bookingDate, durationHours }) => {
+export const bookSlot = async (
+  userId,
+  { slotId, vehicleType, bookingDate, durationHours, planType = 'hourly', planCount }
+) => {
   const reqStart = new Date(bookingDate);
   if (Number.isNaN(reqStart.getTime())) {
     throw new ApiError(400, 'Invalid booking date');
@@ -414,9 +492,14 @@ export const bookSlot = async (userId, { slotId, vehicleType, bookingDate, durat
   if (reqStart.getTime() < Date.now() - START_SKEW_MS) {
     throw new ApiError(400, 'That start time has already passed. Please pick a later time.');
   }
-  const hours = Math.min(MAX_BOOKING_HOURS, Math.max(1, Number(durationHours) || 1));
-  const reqEnd = new Date(reqStart.getTime() + hours * HOUR_MS);
+  const normalizedPlan = ['hourly', 'weekly', 'monthly'].includes(String(planType).toLowerCase())
+    ? String(planType).toLowerCase()
+    : 'hourly';
   const vt = String(vehicleType).toLowerCase();
+
+  let bookedHours = 1;
+  let bookedPlanCount = 1;
+  let appliedDiscount = 0;
 
   const booking = await prisma.$transaction(async (tx) => {
     await lockSlot(tx, slotId);
@@ -438,16 +521,44 @@ export const bookSlot = async (userId, { slotId, vehicleType, bookingDate, durat
       throw new ApiError(400, `This space doesn't take a ${vt}. It accepts: ${types.join(', ')}.`);
     }
 
+    if (normalizedPlan === 'weekly') {
+      if (slot.allowWeekly === false) {
+        throw new ApiError(400, 'Weekly plan is not enabled for this parking space');
+      }
+      bookedPlanCount = Math.min(
+        4,
+        Math.max(1, Number(planCount) || Math.round((Number(durationHours) || WEEK_HOURS) / WEEK_HOURS))
+      );
+      bookedHours = bookedPlanCount * WEEK_HOURS;
+      appliedDiscount = Number(slot.weeklyDiscountPercent ?? 15);
+    } else if (normalizedPlan === 'monthly') {
+      if (slot.allowMonthly === false) {
+        throw new ApiError(400, 'Monthly plan is not enabled for this parking space');
+      }
+      bookedPlanCount = Math.min(
+        3,
+        Math.max(1, Number(planCount) || Math.round((Number(durationHours) || MONTH_HOURS) / MONTH_HOURS))
+      );
+      bookedHours = bookedPlanCount * MONTH_HOURS;
+      appliedDiscount = Number(slot.monthlyDiscountPercent ?? 25);
+    } else {
+      bookedHours = Math.min(168, Math.max(1, Number(durationHours) || 1));
+      bookedPlanCount = bookedHours;
+      appliedDiscount = 0;
+    }
+
+    const reqEnd = new Date(reqStart.getTime() + bookedHours * HOUR_MS);
     const conflicts = await findOverlapping(tx, slot.id, reqStart, reqEnd);
     if (conflicts.length > 0) {
       throw new ApiError(
         409,
-        'This parking slot is already booked for the selected date and time. Please choose another time slot.'
+        'This parking slot is already booked for the selected dates. Please choose another start date or time.'
       );
     }
 
     const pricePerHour = Number(slot.pricePerHour);
-    const totalAmount = pricePerHour * hours;
+    const originalAmount = Number((pricePerHour * bookedHours).toFixed(2));
+    const totalAmount = Number((originalAmount * (1 - appliedDiscount / 100)).toFixed(2));
 
     return tx.parkingBooking.create({
       data: {
@@ -455,7 +566,11 @@ export const bookSlot = async (userId, { slotId, vehicleType, bookingDate, durat
         userId,
         vehicleType: vt,
         bookingDate: reqStart,
-        durationHours: hours,
+        durationHours: bookedHours,
+        planType: normalizedPlan,
+        planCount: bookedPlanCount,
+        discountPercent: appliedDiscount,
+        originalAmount,
         endAt: reqEnd,
         pricePerHour,
         totalAmount,
@@ -469,7 +584,7 @@ export const bookSlot = async (userId, { slotId, vehicleType, bookingDate, durat
     userId: booking.slot.ownerId,
     type: 'PARKING_UPDATE',
     title: 'New parking booking',
-    message: `${booking.user?.displayName || 'A driver'} booked ${booking.slot.title} for ${hoursLabel(hours)} (${money(booking.totalAmount)}).`,
+    message: `${booking.user?.displayName || 'A driver'} booked ${booking.slot.title} for ${planSummaryLabel(normalizedPlan, bookedPlanCount, bookedHours, appliedDiscount)} (${money(booking.totalAmount)}).`,
     data: { route: '/parking/my', bookingId: booking.id, slotId: booking.slotId, tab: 'spaces' },
   });
 

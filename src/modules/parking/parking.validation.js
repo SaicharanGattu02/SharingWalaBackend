@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 const vehicleTypeEnum = z.enum(['bike', 'car', 'other']);
+const planTypeEnum = z.enum(['hourly', 'weekly', 'monthly']);
 
 export const createSlotSchema = {
   body: z.object({
@@ -10,6 +11,10 @@ export const createSlotSchema = {
     longitude: z.coerce.number().min(-180).max(180),
     vehicleTypes: z.array(vehicleTypeEnum).min(1, 'Select at least one vehicle type'),
     pricePerHour: z.coerce.number().positive('Price per hour must be positive'),
+    allowWeekly: z.boolean().optional().default(true),
+    weeklyDiscountPercent: z.coerce.number().min(0).max(90).optional().default(15),
+    allowMonthly: z.boolean().optional().default(true),
+    monthlyDiscountPercent: z.coerce.number().min(0).max(90).optional().default(25),
     images: z.array(z.string()).max(6).optional().default([]),
     description: z.string().trim().max(1000).optional().default(''),
     isAvailable: z.boolean().optional().default(true),
@@ -24,6 +29,10 @@ export const updateSlotSchema = {
     longitude: z.coerce.number().min(-180).max(180).optional(),
     vehicleTypes: z.array(vehicleTypeEnum).min(1).optional(),
     pricePerHour: z.coerce.number().positive().optional(),
+    allowWeekly: z.boolean().optional(),
+    weeklyDiscountPercent: z.coerce.number().min(0).max(90).optional(),
+    allowMonthly: z.boolean().optional(),
+    monthlyDiscountPercent: z.coerce.number().min(0).max(90).optional(),
     images: z.array(z.string()).max(6).optional(),
     description: z.string().trim().max(1000).optional(),
     isAvailable: z.boolean().optional(),
@@ -35,7 +44,9 @@ export const bookSlotSchema = {
     slotId: z.string().min(1, 'Slot ID is required'),
     vehicleType: vehicleTypeEnum,
     bookingDate: z.string().min(1, 'Booking date is required'),
-    durationHours: z.coerce.number().int().min(1).max(168),
+    durationHours: z.coerce.number().int().min(1).max(2160),
+    planType: planTypeEnum.optional().default('hourly'),
+    planCount: z.coerce.number().int().min(1).max(168).optional(),
   }),
 };
 
