@@ -306,7 +306,7 @@ export const updateSlot = async (userId, slotId, payload) => {
   const existing = await prisma.parkingSlot.findUnique({ where: { id: slotId } });
   if (!existing) throw new ApiError(404, 'Parking slot not found');
   if (existing.ownerId !== userId) {
-    throw new ApiError(403, 'You can only update your own parking slots');
+    throw new ApiError(404, 'Parking slot not found, or it is not yours.');
   }
 
   const updated = await prisma.parkingSlot.update({
@@ -343,7 +343,7 @@ export const deleteSlot = async (userId, slotId) => {
   const existing = await prisma.parkingSlot.findUnique({ where: { id: slotId } });
   if (!existing) throw new ApiError(404, 'Parking slot not found');
   if (existing.ownerId !== userId) {
-    throw new ApiError(403, 'You can only delete your own parking slots');
+    throw new ApiError(404, 'Parking slot not found, or it is not yours.');
   }
   // Deleting cascades to bookings: drivers with a current or upcoming booking
   // would silently lose it. The owner can pause the space instead.
@@ -379,7 +379,7 @@ export const getSlotBookings = async (userId, slotId) => {
   const slot = await prisma.parkingSlot.findUnique({ where: { id: slotId } });
   if (!slot) throw new ApiError(404, 'Parking slot not found');
   if (slot.ownerId !== userId) {
-    throw new ApiError(403, 'You can only view bookings for your own parking slots');
+    throw new ApiError(404, 'Parking slot not found, or it is not yours.');
   }
   const bookings = await prisma.parkingBooking.findMany({
     where: { slotId },
@@ -596,7 +596,7 @@ export const getExtensionOptions = async (userId, bookingId) => {
   const booking = await prisma.parkingBooking.findUnique({ where: { id: bookingId } });
   if (!booking) throw new ApiError(404, 'Parking booking not found');
   if (booking.userId !== userId) {
-    throw new ApiError(403, 'You can only extend your own bookings');
+    throw new ApiError(404, 'Booking not found, or it is not yours.');
   }
   const end = bookingEnd(booking);
   const pricePerHour = Number(booking.pricePerHour);
@@ -643,7 +643,7 @@ export const extendBooking = async (userId, bookingId, { hours }) => {
     const existing = await tx.parkingBooking.findUnique({ where: { id: bookingId } });
     if (!existing) throw new ApiError(404, 'Parking booking not found');
     if (existing.userId !== userId) {
-      throw new ApiError(403, 'You can only extend your own bookings');
+      throw new ApiError(404, 'Booking not found, or it is not yours.');
     }
     await lockSlot(tx, existing.slotId);
     // Re-read under the lock: the reminder job or another request may have changed it.
@@ -713,7 +713,7 @@ export const cancelBooking = async (userId, bookingId) => {
   const existing = await prisma.parkingBooking.findUnique({ where: { id: bookingId } });
   if (!existing) throw new ApiError(404, 'Parking booking not found');
   if (existing.userId !== userId) {
-    throw new ApiError(403, 'You can only cancel your own bookings');
+    throw new ApiError(404, 'Booking not found, or it is not yours.');
   }
   if (existing.status === 'CANCELLED') {
     throw new ApiError(400, 'Booking is already cancelled');

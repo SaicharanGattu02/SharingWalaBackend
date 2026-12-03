@@ -497,7 +497,7 @@ async function executeConfirmedAction(userId, pendingAction) {
       where: { id: pendingAction.bookingId },
     });
     if (!booking || booking.passengerId !== userId) {
-      throw new ApiError(403, 'You are not authorized to cancel this booking.');
+      throw new ApiError(404, 'Booking not found, or it is not yours.');
     }
     if (booking.status === 'CANCELLED' || booking.status === 'COMPLETED') {
       return {

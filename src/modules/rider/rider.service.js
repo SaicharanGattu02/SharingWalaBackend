@@ -492,7 +492,7 @@ export const deleteRiderVehicle = async (userId, vehicleId) => {
   }
 
   if (vehicle.driverId !== driver.id) {
-    throw new ApiError(403, 'Unauthorized: Vehicle belongs to another driver');
+    throw new ApiError(404, 'Vehicle not found, or it is not yours.');
   }
 
   // Check if vehicle has a ride currently ongoing on the road
@@ -1327,7 +1327,7 @@ export const respondToPassengerRequest = async (userId, bookingId, actionOrStatu
     }
 
     if (booking.ride.driver.userId !== userId) {
-      throw new ApiError(403, 'Unauthorized to respond to this ride request');
+      throw new ApiError(404, 'Booking request not found, or it is not for your ride.');
     }
 
     // Lock the ride row before touching bookings. Updating a booking takes a
@@ -2321,7 +2321,7 @@ export const deleteOfferedRide = async (userId, rideId, { permanent = false, rea
   }
 
   if (!driver || ride.driverId !== driver.id) {
-    throw new ApiError(403, 'Unauthorized: Ride belongs to another driver');
+    throw new ApiError(404, 'Ride not found, or you are not its driver.');
   }
 
   // Notify affected passengers of ride cancellation

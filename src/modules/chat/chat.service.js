@@ -1221,7 +1221,7 @@ export const sendChatMessage = async (userId, conversationId, data) => {
     throw new ApiError(400, 'This conversation has been archived and is read-only');
   }
   if (participant.peerUserId && (await hasBlocked(userId, participant.peerUserId))) {
-    throw new ApiError(403, 'You blocked this contact. Unblock them to send a message.');
+    throw new ApiError(400, 'You blocked this contact. Unblock them to send a message.', [], '', 'CONTACT_BLOCKED');
   }
 
   const message = await prisma.chatMessage.create({

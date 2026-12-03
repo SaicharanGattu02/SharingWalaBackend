@@ -155,6 +155,20 @@ test('a non-driver cannot start, complete or list passengers of a ride', opts, a
   assert.equal(fresh.status, 'PUBLISHED', 'ride untouched');
 });
 
+test('ownership errors are 404, never 403 (released apps treat 403 as "account inactive")', opts, async () => {
+  const ride = await mkRide(users.driver, { seats: 2 });
+  const req = await call('POST', `/user/rides/${ride.id}/request-seat`, users.p1, { seats: 1 });
+  const respond = await call('POST', `/rider/requests/${req.body.data.bookingId}/respond`, users.outsider, { action: 'ACCEPT' });
+  assert.equal(respond.status, 404);
+  const cancel = await call('POST', `/rider/rides/${ride.id}/cancel`, users.outsider);
+  assert.equal(cancel.status, 404);
+  const del = await call('DELETE', `/rider/rides/${ride.id}`, users.outsider);
+  assert.equal(del.status, 404);
+  const fresh = await prisma.ride.findUnique({ where: { id: ride.id } });
+  assert.equal(fresh.status, 'PUBLISHED', 'ride untouched');
+  assert.equal(await prisma.booking.count({ where: { rideId: ride.id, status: 'PENDING' } }), 1, 'request untouched');
+});
+
 test('unknown ride id returns 404 instead of a fake success', opts, async () => {
   const r = await call('POST', '/rider/rides/does_not_exist_123/start', users.driver);
   assert.equal(r.status, 404);

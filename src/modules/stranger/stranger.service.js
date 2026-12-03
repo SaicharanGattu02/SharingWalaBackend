@@ -928,7 +928,7 @@ export const getStrangerTripPassengers = (userId, tripId) => {
   const trip = strangerTrips.find((t) => t.id === tripId);
   if (!trip) return null;
   if (trip.hostId !== userId) {
-    throw new ApiError(403, 'Only the host can manage this trip');
+    throw new ApiError(404, 'Trip not found, or you are not its host.');
   }
 
   const originName = trip.origin.includes(',') ? trip.origin.split(',')[0].trim() : trip.origin;
@@ -979,7 +979,7 @@ export const startStrangerTrip = (userId, tripId) => {
   const trip = findStrangerTrip(tripId);
   if (!trip) return null;
   if (trip.hostId !== userId) {
-    throw new ApiError(403, 'Only the host can manage this trip');
+    throw new ApiError(404, 'Trip not found, or you are not its host.');
   }
   trip.status = 'IN_PROGRESS';
   saveStore();
@@ -1054,7 +1054,7 @@ export const completeStrangerTrip = (userId, tripId) => {
   const trip = findStrangerTrip(tripId);
   if (!trip) return null;
   if (trip.hostId !== userId) {
-    throw new ApiError(403, 'Only the host can manage this trip');
+    throw new ApiError(404, 'Trip not found, or you are not its host.');
   }
   trip.status = 'COMPLETED';
   saveStore();
@@ -1227,7 +1227,7 @@ export const updateStrangerTrip = async (userId, tripId, data) => {
 
   // Verify ownership (allow seeded mock host IDs or matching user ID)
   if (trip.hostId && trip.hostId !== userId) {
-    throw new ApiError(403, 'Unauthorized: You can only edit trips created by you');
+    throw new ApiError(404, 'Trip not found, or you are not its host.');
   }
 
   if (data.origin !== undefined) trip.origin = data.origin;
@@ -1286,7 +1286,7 @@ export const deleteStrangerTrip = async (userId, tripId) => {
 
   // Verify ownership (allow seeded mock host IDs or matching user ID)
   if (trip.hostId && trip.hostId !== userId) {
-    throw new ApiError(403, 'Unauthorized: You can only delete trips created by you');
+    throw new ApiError(404, 'Trip not found, or you are not its host.');
   }
 
   strangerTrips.splice(index, 1);
@@ -1493,7 +1493,7 @@ export const respondToStrangerTripRequest = async (hostUserId, tripId, requestId
   const trip = findStrangerTrip(tripId);
   if (!trip) throw new ApiError(404, 'Stranger trip not found');
   if (trip.hostId !== hostUserId) {
-    throw new ApiError(403, 'Unauthorized: Only the trip host can respond to requests');
+    throw new ApiError(404, 'Trip not found, or you are not its host.');
   }
 
   if (!trip.passengerRequests) trip.passengerRequests = [];
@@ -2435,8 +2435,11 @@ export const joinStrangerPlan = async (userId, planId, body = {}) => {
   if (isFemaleOnly) {
     if (effectiveGender !== 'FEMALE') {
       throw new ApiError(
-        403,
-        'Access denied: This travel plan is exclusively for female travelers (Female only). Non-female travelers cannot join this plan.'
+        400,
+        'This travel plan is for female travelers only.',
+        [],
+        '',
+        'WOMEN_ONLY_PLAN'
       );
     }
   }
@@ -2563,7 +2566,7 @@ export const getStrangerPlanRequests = async (hostUserId, planId) => {
   const linkedTrip = strangerTrips.find((t) => t.id === planId);
   if (linkedTrip) {
     if (linkedTrip.hostId !== hostUserId) {
-      throw new ApiError(403, 'Only the trip host can view join requests');
+      throw new ApiError(404, 'Trip not found, or you are not its host.');
     }
     const toItem = (r, status) => ({
       id: r.id,
@@ -2589,7 +2592,7 @@ export const getStrangerPlanRequests = async (hostUserId, planId) => {
   const rawPlan = findStrangerPlan(planId);
   if (!rawPlan) throw new ApiError(404, 'Travel plan not found');
   if (rawPlan.hostId !== hostUserId) {
-    throw new ApiError(403, 'Only the plan host can view join requests');
+    throw new ApiError(404, 'Plan not found, or you are not its host.');
   }
   const list = Array.isArray(rawPlan.joinRequests) ? rawPlan.joinRequests : [];
   const order = { pending: 0, accepted: 1, rejected: 2, cancelled: 3 };
@@ -2609,7 +2612,7 @@ export const respondToStrangerPlanRequest = async (hostUserId, planId, requestId
   const rawPlan = findStrangerPlan(planId);
   if (!rawPlan) throw new ApiError(404, 'Travel plan not found');
   if (rawPlan.hostId !== hostUserId) {
-    throw new ApiError(403, 'Only the plan host can respond to join requests');
+    throw new ApiError(404, 'Plan not found, or you are not its host.');
   }
   const req = (rawPlan.joinRequests || []).find((r) => r.id === requestId);
   if (!req) throw new ApiError(404, 'Join request not found');
@@ -2915,7 +2918,7 @@ export const deleteStrangerReel = async (userId, reelId) => {
   if (index === -1) throw new ApiError(404, 'Reel not found');
   const reel = strangerReels[index];
   if (reel.userId && userId && reel.userId !== userId && reel.hostId !== userId) {
-    throw new ApiError(403, 'You can only delete your own uploaded reels');
+    throw new ApiError(404, 'Reel not found, or it is not yours.');
   }
   strangerReels.splice(index, 1);
   saveStore();
