@@ -239,7 +239,7 @@ export const loginUser = async ({ identifier, password, deviceId, deviceType, de
       }
 
       if (user.status !== 'ACTIVE') {
-        throw new ApiError(403, `Account cannot log in: Status is ${user.status}`);
+        throw new ApiError(403, `Account cannot log in: Status is ${user.status}`, [], '', 'ACCOUNT_INACTIVE');
       }
 
       const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
