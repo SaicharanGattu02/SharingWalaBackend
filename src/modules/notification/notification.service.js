@@ -2,8 +2,6 @@ import { prisma, withDbTimeout } from '../../config/db.js';
 import { getIO } from '../../config/socket.js';
 import { sendRideNotificationPush, registerUserFcmToken } from '../../config/firebase.js';
 
-// In-memory fallback notification store for resilient local development
-
 export const formatTimeAgo = (date) => {
   if (!date) return 'Just now';
   const diffMs = Date.now() - new Date(date).getTime();

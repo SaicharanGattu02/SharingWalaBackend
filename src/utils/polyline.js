@@ -155,7 +155,7 @@ export const resolveRideRouteData = (ride) => {
     : storedPolyline
     ? decodePolyline(storedPolyline)
     : [];
-  const hasRoadRoute = routePoints.length >= 2;
+  const hasRoadRoute = routePoints.length >= 3;
 
   // Straight-line points, used only to estimate distance when no road route is stored.
   let estimatePoints = routePoints;
@@ -275,4 +275,99 @@ export const geocodePlaceName = async (placeName, { countryHint = 'India' } = {}
 
   geocodeCache.set(cacheKey, null);
   return null;
+};
+
+/**
+ * Resolves a ride's road route; if the ride has no stored road polyline yet
+ * (e.g. published without one or edited), fetches it via OSRM and persists it
+ * to `ride_routes` so active-trip tracking always receives a real road polyline.
+ */
+export const ensureRideRoadRoute = async (prisma, ride) => {
+  const base = resolveRideRouteData(ride);
+  if (base.hasRoadRoute || !ride?.id) return base;
+
+  const sLat = Number(ride.startLat);
+  const sLng = Number(ride.startLng);
+  const eLat = Number(ride.endLat);
+  const eLng = Number(ride.endLng);
+  if (
+    !Number.isFinite(sLat) || !Number.isFinite(sLng) ||
+    !Number.isFinite(eLat) || !Number.isFinite(eLng) ||
+    (sLat === 0 && sLng === 0) || (eLat === 0 && eLng === 0)
+  ) {
+    return base;
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    const url =
+      `https://router.project-osrm.org/route/v1/driving/${sLng},${sLat};${eLng},${eLat}` +
+      '?overview=full&geometries=polyline';
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'Share2Go-Backend/1.0' },
+    });
+    clearTimeout(timer);
+    if (!res.ok) return base;
+
+    const json = await res.json();
+    const route = Array.isArray(json?.routes) ? json.routes[0] : null;
+    const encoded = typeof route?.geometry === 'string' ? route.geometry.trim() : '';
+    if (!encoded) return base;
+
+    const pts = decodePolyline(encoded);
+    if (pts.length < 3) return base;
+
+    const distanceKm = Number.isFinite(Number(route?.distance))
+      ? Number((Number(route.distance) / 1000).toFixed(2))
+      : base.distanceKm;
+    const durationMinutes = Number.isFinite(Number(route?.duration))
+      ? Math.max(1, Math.round(Number(route.duration) / 60))
+      : base.durationMinutes;
+
+    prisma.rideRoute
+      .upsert({
+        where: { rideId: ride.id },
+        create: {
+          rideId: ride.id,
+          distanceKm,
+          durationMinutes,
+          encodedPolyline: encoded,
+          waypoints: {
+            create: pts.map((pt, idx) => ({
+              sequence: idx + 1,
+              latitude: pt.latitude,
+              longitude: pt.longitude,
+            })),
+          },
+        },
+        update: {
+          distanceKm,
+          durationMinutes,
+          encodedPolyline: encoded,
+          waypoints: {
+            deleteMany: {},
+            create: pts.map((pt, idx) => ({
+              sequence: idx + 1,
+              latitude: pt.latitude,
+              longitude: pt.longitude,
+            })),
+          },
+        },
+      })
+      .catch(() => {});
+
+    return {
+      encodedPolyline: encoded,
+      polyline: encoded,
+      routePoints: pts,
+      waypoints: pts,
+      hasRoadRoute: true,
+      distanceKm,
+      durationMinutes,
+    };
+  } catch (_) {
+    return base;
+  }
 };

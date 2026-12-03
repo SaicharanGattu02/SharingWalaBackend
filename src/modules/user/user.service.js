@@ -7,7 +7,7 @@ import { sendRideNotificationPush } from '../../config/firebase.js';
 import { toAbsoluteUrl, getServerBaseUrl } from '../../utils/urlHelper.js';
 import { createNotification } from '../notification/notification.service.js';
 import { getLiveTripState } from '../rider/trip.socket.js';
-import { resolveRideRouteData, selectLiveTripStops, geocodePlaceName, haversineDistanceKm } from '../../utils/polyline.js';
+import { resolveRideRouteData, ensureRideRoadRoute, selectLiveTripStops, geocodePlaceName, haversineDistanceKm } from '../../utils/polyline.js';
 
 const defaultMockRides = [
   {
@@ -2035,7 +2035,7 @@ export const getActiveRideTracking = async (userId, rideId) => {
     ? Number(ride.pricing.costPerSeat ?? 45.0)
     : 45.0;
 
-  const routeData = resolveRideRouteData(ride);
+  const routeData = await ensureRideRoadRoute(prisma, ride);
 
   // Deduplicate active bookings by passengerId (latest first)
   const latestBookingsMap = new Map();

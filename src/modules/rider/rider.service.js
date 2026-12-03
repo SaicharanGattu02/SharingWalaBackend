@@ -12,6 +12,7 @@ import {
   geocodePlaceName,
   haversineDistanceKm,
   resolveRideRouteData,
+  ensureRideRoadRoute,
   selectLiveTripStops,
 } from '../../utils/polyline.js';
 
@@ -1842,7 +1843,7 @@ export const startTrip = async (userId, rideId, options = {}) => {
   const destName = currentRide.endLocationName.includes(',')
     ? currentRide.endLocationName.split(',')[0].trim()
     : currentRide.endLocationName;
-  const routeData = resolveRideRouteData(currentRide);
+  const routeData = await ensureRideRoadRoute(prisma, currentRide);
   const lastLoc = getLiveTripState(currentRide.id)?.lastLocation;
 
   const responsePayload = {
