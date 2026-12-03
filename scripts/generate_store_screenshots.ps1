@@ -1,4 +1,4 @@
-# SHARE2GO Official Store Screenshot Generator
+# SharingWala Official Store Screenshot Generator
 # Strong Types & High-Fidelity 4K Vector Graphics
 
 Add-Type -AssemblyName System.Drawing
@@ -264,7 +264,7 @@ function Render-Screenshot {
             # SCREEN 1: Home Dashboard & Search
             $hdrFont = New-Object System.Drawing.Font($fontName, ($screenW * 0.052), [System.Drawing.FontStyle]::Bold)
             $hdrBrush = New-Object System.Drawing.SolidBrush($cWhite)
-            $g.DrawString("SHARE2GO", $hdrFont, $hdrBrush, ($screenX + ($screenW * 0.06)), $contentY)
+            $g.DrawString("SharingWala", $hdrFont, $hdrBrush, ($screenX + ($screenW * 0.06)), $contentY)
             $hdrBrush.Dispose()
             $hdrFont.Dispose()
 
@@ -687,12 +687,12 @@ function Render-Screenshot {
             $encBg = New-Object System.Drawing.SolidBrush((Get-Color "#1E293B"))
             Fill-RoundedRect $g $encBg ($callX + ($callW * 0.2)) $cY ($callW * 0.6) 30.0 15.0
             $encBg.Dispose()
-            $g.DrawString("🔒 SHARE2GO End-to-End Encrypted", (New-Object System.Drawing.Font($fontName, ($screenW * 0.024), [System.Drawing.FontStyle]::Regular)), (New-Object System.Drawing.SolidBrush($cMuted)), ($callX + ($callW * 0.24)), ($cY + 7.0))
+            $g.DrawString("🔒 SharingWala End-to-End Encrypted", (New-Object System.Drawing.Font($fontName, ($screenW * 0.024), [System.Drawing.FontStyle]::Regular)), (New-Object System.Drawing.SolidBrush($cMuted)), ($callX + ($callW * 0.24)), ($cY + 7.0))
 
             # Caller Name
             $wB = New-Object System.Drawing.SolidBrush($cWhite)
             $g.DrawString("Priya Sharma", (New-Object System.Drawing.Font($fontName, ($screenW * 0.055), [System.Drawing.FontStyle]::Bold)), $wB, ($callX + ($callW * 0.28)), ($cY + 50.0))
-            $g.DrawString("📞 SHARE2GO audio call • 00:28", (New-Object System.Drawing.Font($fontName, ($screenW * 0.032), [System.Drawing.FontStyle]::Regular)), (New-Object System.Drawing.SolidBrush((Get-Color "#25D366"))), ($callX + ($callW * 0.25)), ($cY + 85.0))
+            $g.DrawString("📞 SharingWala audio call • 00:28", (New-Object System.Drawing.Font($fontName, ($screenW * 0.032), [System.Drawing.FontStyle]::Regular)), (New-Object System.Drawing.SolidBrush((Get-Color "#25D366"))), ($callX + ($callW * 0.25)), ($cY + 85.0))
 
             # Central Pulsing Avatar Ring
             $avCenterY = ($cY + ($screenH * 0.32))

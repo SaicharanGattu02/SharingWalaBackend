@@ -12,7 +12,7 @@ const screens = [
     title: 'Share Rides. Split Costs.',
     sub: 'Smart daily carpooling & bikepooling for modern commuters.',
     accent: '#FFC107',
-    screenTitle: 'SHARE2GO',
+    screenTitle: 'SharingWala',
     screenSubtitle: '📍 Hitech City, Hyderabad',
     tag1: '🚗 Carpool',
     tag2: '🏍️ Bikepool',
@@ -61,7 +61,7 @@ const screens = [
     sub: 'End-to-end encrypted VoIP calls without sharing personal phone numbers.',
     accent: '#25D366',
     screenTitle: 'Priya Sharma',
-    screenSubtitle: '📞 SHARE2GO audio call • 00:28',
+    screenSubtitle: '📞 SharingWala audio call • 00:28',
     tag1: '🔒 E2E Encrypted',
     tag2: '00:28 Ongoing',
     details: 'High-Definition Audio • Loudspeaker / Mute Controls',
@@ -176,7 +176,7 @@ screens.forEach((s) => {
       <text x="217" y="830" font-family="Segoe UI, sans-serif" font-size="26" font-weight="500" fill="#FFC107">⚡ Verified Feature Showcase</text>
 
       <rect x="187" y="890" width="706" height="75" rx="16" fill="${s.accent}"/>
-      <text x="540" y="938" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="30" font-weight="800" fill="#000000">Proceed in SHARE2GO</text>
+      <text x="540" y="938" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="30" font-weight="800" fill="#000000">Proceed in SharingWala</text>
 
       <!-- App Feature Card 2 -->
       <rect x="157" y="1035" width="766" height="240" rx="24" fill="#151D2A" stroke="#263346" stroke-width="2"/>

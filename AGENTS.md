@@ -1,4 +1,4 @@
-# Project Guidelines: SHARE2GO
+# Project Guidelines: SharingWala
 
 ## Core Architectural Directives
 - **Architecture**: **Modular Monolith** (Clean Architecture). Keep the entire application unified in a single, well-structured codebase.

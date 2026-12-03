@@ -114,7 +114,7 @@ export const adminLogin = async ({ email, password }, ipAddress = '127.0.0.1') =
       });
 
       // Auto-provision Super Admin in non-production dev mode only
-      if (!env.isProduction && !admin && (normalizedEmail === 'admin@share2go.com' || normalizedEmail === 'admin@sharingwala.com')) {
+      if (!env.isProduction && !admin && normalizedEmail === 'admin@sharingwala.com') {
         const hashedPassword = await bcrypt.hash(password || 'Admin@123', 10);
         let superRole = await prisma.adminRole.findUnique({ where: { name: 'SUPER_ADMIN' } });
         if (!superRole) {
@@ -1740,7 +1740,7 @@ let adminBanners = [
     ctaText: 'Find Rides',
     actionType: 'NAVIGATE',
     actionUrl: '/user/rides/search',
-    deepLink: 'share2go://rides/search',
+    deepLink: 'sharingwala://rides/search',
     gradientColors: ['#047857', '#10B981'],
     priority: 1,
     isActive: true,
@@ -1757,7 +1757,7 @@ let adminBanners = [
     ctaText: 'Publish Route',
     actionType: 'NAVIGATE',
     actionUrl: '/rider/publish-ride',
-    deepLink: 'share2go://rider/publish',
+    deepLink: 'sharingwala://rider/publish',
     gradientColors: ['#2563EB', '#60A5FA'],
     priority: 1,
     isActive: true,

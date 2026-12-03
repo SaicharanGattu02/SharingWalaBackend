@@ -1,6 +1,6 @@
-# SHARE2GO — Carpool & Bikepool Platform API
+# SharingWala — Carpool & Bikepool Platform API
 
-A clean, modern, scalable **Modular Monolith** backend for the **SHARE2GO** carpool and bikepool platform, built with **Express.js**, **Prisma ORM**, **MySQL**, and **Zod**.
+A clean, modern, scalable **Modular Monolith** backend for the **SharingWala** carpool and bikepool platform, built with **Express.js**, **Prisma ORM**, **MySQL**, and **Zod**.
 
 ---
 
@@ -9,7 +9,7 @@ A clean, modern, scalable **Modular Monolith** backend for the **SHARE2GO** carp
 This project strictly follows the **Feature-Based Modular Monolith** pattern:
 
 ```
-SHARE2GO/
+SharingWala/
 ├── prisma/
 │   └── schema.prisma              # Single Source of Truth for DB models, enums & relations
 ├── src/
@@ -51,7 +51,7 @@ Edit `.env` with your local MySQL credentials:
 ```env
 PORT=5000
 NODE_ENV=development
-DATABASE_URL="mysql://root:your_password@localhost:3306/share2go_db"
+DATABASE_URL="mysql://root:your_password@localhost:3306/sharingwala_db"
 JWT_SECRET="your_secret_key"
 JWT_EXPIRES_IN="1d"
 CORS_ORIGIN="*"

@@ -58,7 +58,7 @@ const startServer = async () => {
   });
 
   httpServer.listen(env.port, '0.0.0.0', () => {
-    console.log(`🚀 SHARE2GO API Server running in [${env.nodeEnv}] mode:`);
+    console.log(`🚀 SharingWala API Server running in [${env.nodeEnv}] mode:`);
     console.log(`   ➜  Local:   http://localhost:${env.port}`);
     console.log(`   ➜  Network: http://${networkIp}:${env.port}`);
     console.log(`💬 Real-Time Chat (Socket.io) ready on port ${env.port}`);

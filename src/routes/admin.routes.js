@@ -8,7 +8,7 @@ const router = Router();
  * ==============================================================================
  * 🛡️ PLATFORM ADMINISTRATION GATEWAY (/api/v1/admin/...)
  * ==============================================================================
- * Used by the SHARE2GO Admin Web Dashboard (sharingwalaadmin) to control:
+ * Used by the SharingWala Admin Web Dashboard (sharingwalaadmin) to control:
  * - Staff authentication & RBAC permissions (/auth/...)
  * - Dashboard KPIs & Real-time analytics (/dashboard/...)
  * - User management & account statuses (/users/...)

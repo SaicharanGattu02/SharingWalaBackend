@@ -537,17 +537,10 @@ const loadStore = () => {
       if (Array.isArray(data.strangerMeetups)) strangerMeetups = data.strangerMeetups;
       if (Array.isArray(data.strangerPlans)) strangerPlans = data.strangerPlans;
       if (Array.isArray(data.strangerReels) && data.strangerReels.length > 0) {
-        const sampleTravelVideos = [
-          'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
-          'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
-          'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4',
-          'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyBlazes.mp4',
-        ];
-        strangerReels = data.strangerReels.map((r, idx) => ({
+        // Reels without a real video keep an empty URL and are left out of the feed (no stock clips).
+        strangerReels = data.strangerReels.map((r) => ({
           ...r,
-          videoUrl: (r.videoUrl && r.videoUrl.trim().length > 0 && !r.videoUrl.includes('oceans.mp4'))
-            ? r.videoUrl
-            : sampleTravelVideos[idx % sampleTravelVideos.length],
+          videoUrl: typeof r.videoUrl === 'string' ? r.videoUrl.trim() : '',
           thumbnailUrl: (r.thumbnailUrl && r.thumbnailUrl.trim().length > 0)
             ? r.thumbnailUrl
             : 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=800&q=80',
@@ -2828,7 +2821,8 @@ export const getStrangerReels = async (userId = null, req = null) => {
   // Purge expired reels prior to returning results to ensure zero expired reels are sent
   purgeExpiredReels();
 
-  return strangerReels.map((r, idx) => {
+  return strangerReels
+    .map((r, idx) => {
     const linkedTrip = strangerTrips.find((t) => t.id === r.tripId) || strangerTrips[0];
     const isLiked = Array.isArray(r.likedUserIds) && userId
       ? r.likedUserIds.includes(userId)
@@ -2849,12 +2843,14 @@ export const getStrangerReels = async (userId = null, req = null) => {
       isLiked,
       isOwner,
       isHost: isOwner,
-      commentsCount: Array.isArray(r.comments) ? r.comments.length : (r.commentsCount || 3),
+      commentsCount: Array.isArray(r.comments) ? r.comments.length : (r.commentsCount || 0),
       trip: linkedTrip,
       dueDate: r.dueDate || linkedTrip?.date || null,
       expiresAt: r.expiresAt || null,
     };
-  });
+  })
+    // Only reels with a playable uploaded video.
+    .filter((r) => Boolean(r.videoUrl));
 };
 
 export const createStrangerReel = async (userId, data, req = null) => {
@@ -2863,6 +2859,9 @@ export const createStrangerReel = async (userId, data, req = null) => {
 
   const newReelId = `reel_${Date.now()}`;
   const absoluteVideoUrl = toAbsoluteVideoUrl(data.videoUrl, data.vibe, newReelId, req);
+  if (!absoluteVideoUrl) {
+    throw new ApiError(400, 'Upload the video before posting your reel.');
+  }
   const absoluteThumbnail = toAbsoluteUrl(data.thumbnailUrl, req) || 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=800&q=80';
   const absoluteAvatar = toAbsoluteUrl(data.userAvatar || user?.avatarUrl, req) || 'https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?auto=format&fit=crop&w=400&q=80';
 

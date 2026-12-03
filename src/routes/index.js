@@ -13,7 +13,7 @@ const router = Router();
 
 /**
  * ==============================================================================
- * 🌟 SHARE2GO CENTRAL API GATEWAY (/api/v1)
+ * 🌟 SharingWala CENTRAL API GATEWAY (/api/v1)
  * ==============================================================================
  *
  * 🛡️ 1. ADMIN PLATFORM

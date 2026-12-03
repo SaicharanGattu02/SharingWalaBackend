@@ -81,7 +81,7 @@ const tripPreview = async (id) => {
         : '';
       return {
         title: `Trip: ${shortPlace(ride.startLocationName)} → ${shortPlace(ride.endLocationName)}`,
-        description: [when, ride.availableSeats ? `${ride.availableSeats} seat(s) available` : '', 'Join on Sharing Wala']
+        description: [when, ride.availableSeats ? `${ride.availableSeats} seat(s) available` : '', 'Join on SharingWala']
           .filter(Boolean)
           .join(' · '),
       };
@@ -92,11 +92,11 @@ const tripPreview = async (id) => {
     if (trip) {
       return {
         title: `Trip: ${shortPlace(trip.origin)} → ${shortPlace(trip.destination)}`,
-        description: [trip.date, trip.time, 'Join on Sharing Wala'].filter(Boolean).join(' · '),
+        description: [trip.date, trip.time, 'Join on SharingWala'].filter(Boolean).join(' · '),
       };
     }
   } catch (_) {}
-  return { title: 'Join this trip on Sharing Wala', description: 'Share rides, split costs, travel together.' };
+  return { title: 'Join this trip on SharingWala', description: 'Share rides, split costs, travel together.' };
 };
 
 const renderLanding = ({ appPath, title, description, url }) => {
@@ -114,7 +114,7 @@ const renderLanding = ({ appPath, title, description, url }) => {
 <title>${t}</title>
 <meta name="description" content="${d}">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="Sharing Wala">
+<meta property="og:site_name" content="SharingWala">
 <meta property="og:title" content="${t}">
 <meta property="og:description" content="${d}">
 <meta property="og:url" content="${escapeHtml(url)}">
@@ -144,7 +144,7 @@ const renderLanding = ({ appPath, title, description, url }) => {
     <div class="logo">SW</div>
     <h1>${t}</h1>
     <p>${d}</p>
-    <a class="btn primary" id="open" href="${escapeHtml(intentUrl)}">Open in Sharing Wala</a>
+    <a class="btn primary" id="open" href="${escapeHtml(intentUrl)}">Open in SharingWala</a>
     <a class="btn secondary" href="${escapeHtml(playUrl)}">Get it on Google Play</a>
     <div class="note">Opening the app… If nothing happens, use the buttons above.</div>
   </div>

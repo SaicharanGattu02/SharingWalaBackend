@@ -1,5 +1,5 @@
 /**
- * 🌟 SHARE2GO Unified API Service Layer
+ * 🌟 SharingWala Unified API Service Layer
  * Clean Architecture Persona-Driven Client (Admin, App: User & Rider, Common)
  */
 

@@ -48,7 +48,7 @@ function Create-PreviewComposite([string]$Platform, [string]$SourceDir, [string]
     $sfCenter = New-Object System.Drawing.StringFormat
     $sfCenter.Alignment = [System.Drawing.StringAlignment]::Center
 
-    $g.DrawString("✦  SHARE2GO  ✦", (New-Object System.Drawing.Font("Segoe UI", 16, [System.Drawing.FontStyle]::Bold)), $goldBrush, [float]($canvasW / 2), 25, $sfCenter)
+    $g.DrawString("✦  SharingWala  ✦", (New-Object System.Drawing.Font("Segoe UI", 16, [System.Drawing.FontStyle]::Bold)), $goldBrush, [float]($canvasW / 2), 25, $sfCenter)
     $g.DrawString($TitleText, $titleFont, $whiteBrush, [float]($canvasW / 2), 60, $sfCenter)
     $subSpec = if ($Platform -eq "android") { "8 Individual Screenshots • 1080 × 1920 px (16:9) • Verified Store Collection" } else { "8 Individual Screenshots • 1290 × 2796 px (6.7"" Super Retina XDR) • Verified Store Collection" }
     $g.DrawString($subSpec, $subFont, $mutedBrush, [float]($canvasW / 2), 115, $sfCenter)

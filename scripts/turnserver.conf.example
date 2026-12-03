@@ -1,4 +1,4 @@
-# coturn config for Sharing Wala calls: copy to /etc/turnserver.conf
+# coturn config for SharingWala calls: copy to /etc/turnserver.conf
 # Use a server with a public IP (Ubuntu: apt install coturn).
 # Open in the firewall: 3478 tcp+udp, 5349 tcp, 49152-65535 udp
 #

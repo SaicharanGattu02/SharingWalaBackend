@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import { prisma } from '../../config/db.js';
 import { getIO } from '../../config/socket.js';
 import { ApiError } from '../../utils/apiError.js';
+import { env } from '../../config/env.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -39,9 +40,9 @@ const saveIncidents = (incidents) => {
 export const triggerSos = async (userId, data) => {
   const {
     rideId,
-    latitude = 17.448293,
-    longitude = 78.391487,
-    address = 'Live Location Coordinates',
+    latitude = null,
+    longitude = null,
+    address = '',
     emergencyType = 'SAFETY_THREAT',
     notes = '',
   } = data;
@@ -72,17 +73,22 @@ export const triggerSos = async (userId, data) => {
     console.warn('Database query failed during SOS trigger, proceeding with fallback safety payload:', dbErr.message);
   }
 
-  // Graceful fallback profile for safety resilience
+  // If the DB is unreachable, still record the alert with what we know (the user id). No invented details.
   if (!user) {
     user = {
       id: userId,
-      username: 'Passenger',
-      displayName: 'SharingWala Passenger',
-      phone: '+91 98765 43210',
-      email: 'safety-alert@sharingwala.com',
+      username: null,
+      displayName: null,
+      phone: null,
+      email: null,
       emergencyContacts: [],
     };
   }
+
+  const hasLocation = Number.isFinite(Number(latitude)) && Number.isFinite(Number(longitude)) && latitude !== null && longitude !== null;
+  const mapsUrl = hasLocation
+    ? `https://maps.google.com/?q=${Number(latitude).toFixed(6)},${Number(longitude).toFixed(6)}`
+    : null;
 
   // 2. Fetch ride & vehicle details if associated with an active ride
   let rideInfo = null;
@@ -131,9 +137,9 @@ export const triggerSos = async (userId, data) => {
     userEmail: user.email || 'N/A',
     rideId: rideInfo?.rideId || rideId || null,
     rideDetails: rideInfo,
-    latitude: Number(latitude),
-    longitude: Number(longitude),
-    address: address || `${latitude}, ${longitude}`,
+    latitude: hasLocation ? Number(latitude) : null,
+    longitude: hasLocation ? Number(longitude) : null,
+    address: address || (hasLocation ? `${latitude}, ${longitude}` : 'Location unavailable (no GPS fix)'),
     emergencyType,
     notes,
     status: 'ACTIVE', // ACTIVE -> INVESTIGATING -> POLICE_NOTIFIED -> RESOLVED
@@ -172,11 +178,13 @@ export const triggerSos = async (userId, data) => {
       police: '112',
       ambulance: '108',
       womenHelpline: '1091',
-      sharingWalaSupport: '+91 80000 12345',
+      // Empty when no helpline is configured (SAFETY_HELPLINE); the app then hides the call option.
+      sharingWalaSupport: env.support.safetyHelpline,
     },
+    // The app opens SMS to these contacts itself; the server does not message them.
     trustedContactsNotified: user.emergencyContacts,
-    trackingUrl: `https://sharingwala.com/track/sos/${incident.id}`,
-    safetyMessage: 'SharingWala Emergency Response Team & Police dispatch monitor have been notified of your real-time coordinates. Stay calm and stay in a populated location if possible.',
+    trackingUrl: mapsUrl,
+    safetyMessage: 'Your alert has reached the SharingWala safety team. If you are in immediate danger, call 112. Stay in a populated place if you can.',
   };
 };
 

@@ -52,31 +52,26 @@ export const toAbsoluteUrl = (url, req = null) => {
   return clean;
 };
 
-const dynamicTravelVideos = [
-  'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
-  'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
-  'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4',
-  'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyBlazes.mp4',
-  'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/WeAreGoingOnBullrun.mp4',
-];
-
+/**
+ * Resolves a reel's video to a playable absolute URL.
+ * Returns '' when there is no real uploaded video (missing, or a path that only
+ * exists on the poster's phone). Never substitutes a stock clip.
+ */
 export const toAbsoluteVideoUrl = (videoUrl, vibe = '', seed = '', req = null) => {
-  if (!videoUrl || typeof videoUrl !== 'string') {
-    const hash = String(seed || '').split('').reduce((acc, c) => acc + c.charCodeAt(0), 0);
-    return dynamicTravelVideos[hash % dynamicTravelVideos.length];
-  }
+  if (!videoUrl || typeof videoUrl !== 'string') return '';
 
   const clean = videoUrl.trim();
+  if (!clean) return '';
 
-  // If local device path from phone cache was passed, map to dynamic roadtrip travel video
+  // A path on the poster's own device cannot be played by anyone else.
   if (
     clean.startsWith('/data/user/') ||
     clean.startsWith('/storage/emulated/') ||
-    clean.includes('com.sharing.wala/cache') ||
+    clean.startsWith('/var/mobile/') ||
+    (!clean.startsWith('http') && clean.includes('/cache/')) ||
     clean.startsWith('file://')
   ) {
-    const hash = String(seed || clean).split('').reduce((acc, c) => acc + c.charCodeAt(0), 0);
-    return dynamicTravelVideos[hash % dynamicTravelVideos.length];
+    return '';
   }
 
   // If it's a relative backend upload (/uploads/...)
@@ -87,11 +82,8 @@ export const toAbsoluteVideoUrl = (videoUrl, vibe = '', seed = '', req = null) =
 
   // If already absolute URL
   if (clean.startsWith('http://') || clean.startsWith('https://')) {
-    // If it's the old oceans.mp4 placeholder, replace with dynamic travel video
-    if (clean.includes('oceans.mp4')) {
-      const hash = String(seed || clean).split('').reduce((acc, c) => acc + c.charCodeAt(0), 0);
-      return dynamicTravelVideos[hash % dynamicTravelVideos.length];
-    }
+    // Old placeholder clip: treat as no video.
+    if (clean.includes('oceans.mp4')) return '';
     // Upgrade remote domain from http to https to avoid Android cleartext block & 301 redirects
     if (
       clean.startsWith('http://') &&

@@ -56,7 +56,7 @@ $pillFont = New-Object System.Drawing.Font("Arial", 10, [System.Drawing.FontStyl
 $pillTextBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 255, 193, 7))
 $g.DrawString("VERIFIED DAILY CARPOOLING", $pillFont, $pillTextBrush, 68, 59)
 
-# App Title: SHARE2GO
+# App Title: SharingWala
 $titleFont = New-Object System.Drawing.Font("Trebuchet MS", 48, [System.Drawing.FontStyle]::Bold)
 $whiteBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
 $goldBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 255, 193, 7))

@@ -86,11 +86,11 @@ app.use(shareLinkRoutes);
 app.get('/', (req, res) => {
   res.status(200).json(
     new ApiResponse(200, {
-      project: 'SHARE2GO API',
+      project: 'SharingWala API',
       status: 'active',
       version: '1.0.0',
       docs: '/api/v1/health',
-    }, 'Welcome to SHARE2GO API')
+    }, 'Welcome to SharingWala API')
   );
 });
 

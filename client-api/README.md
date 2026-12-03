@@ -1,4 +1,4 @@
-# 🚀 SHARE2GO Persona-Driven API Integration Guide
+# 🚀 SharingWala Persona-Driven API Integration Guide
 
 This directory contains a **clean, centralized, and reusable API service layer** divided into 3 distinct user modules matching your app screens:
 1. **👤 User (Guest / Commuter / Passenger)**
@@ -10,7 +10,7 @@ This directory contains a **clean, centralized, and reusable API service layer**
 ## 📁 Clean Architecture Folder Structure
 
 ```text
-SHARE2GO/
+SharingWala/
 ├── src/modules/
 │   ├── user/                  # 👤 Passenger endpoints (/api/v1/user)
 │   ├── rider/                 # 🚗 Driver/Host endpoints (/api/v1/rider)

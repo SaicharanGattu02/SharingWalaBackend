@@ -8,7 +8,8 @@ const isProduction = nodeEnv === 'production';
 
 const INSECURE_SECRET_PLACEHOLDERS = new Set([
   'fallback_secret_key_change_in_production',
-  'share2go_jwt_secret_key_change_me_in_production',
+  'share2go_jwt_secret_key_change_me_in_production', // old placeholder, still rejected
+  'sharingwala_jwt_secret_key_change_me_in_production',
   'fallback_refresh_secret_key',
 ]);
 
@@ -48,4 +49,13 @@ export const env = {
     otpLength: parseInt(process.env.MSG91_OTP_LENGTH || '6', 10),
   },
   corsOrigin: process.env.CORS_ORIGIN || '*',
+  // Public support channels shown in the app. Leave a value empty and the app hides that option.
+  // Phone numbers in international format, e.g. +919000000000.
+  support: {
+    email: (process.env.SUPPORT_EMAIL || 'support@sharingwala.com').trim(),
+    appealEmail: (process.env.SUPPORT_APPEAL_EMAIL || 'support@sharingwala.com').trim(),
+    phone: (process.env.SUPPORT_PHONE || '').trim(),
+    whatsapp: (process.env.SUPPORT_WHATSAPP || '').trim(),
+    safetyHelpline: (process.env.SAFETY_HELPLINE || '').trim(),
+  },
 };

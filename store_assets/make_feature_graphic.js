@@ -261,7 +261,7 @@ const htmlContent = `<!DOCTYPE html>
       </div>
 
       <div class="main-logo-card">
-        <img src="data:image/jpeg;base64,${logoBase64}" alt="SHARE2GO Logo" />
+        <img src="data:image/jpeg;base64,${logoBase64}" alt="SharingWala Logo" />
       </div>
 
       <div class="floating-card-2">

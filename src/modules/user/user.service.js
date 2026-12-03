@@ -2368,7 +2368,7 @@ export const submitRideFeedback = async (userId, rideId, data) => {
     tags,
     submittedAt: savedRating.createdAt.toISOString(),
     status: 'submitted',
-    message: 'Thank you for your feedback! Your rating helps keep SHARE2GO trusted and safe.',
+    message: 'Thank you for your feedback! Your rating helps keep SharingWala trusted and safe.',
   };
 };
 

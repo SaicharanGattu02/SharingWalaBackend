@@ -1,3 +1,4 @@
+import { env } from '../../config/env.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -34,12 +35,14 @@ const writeTickets = (tickets) => {
 
 export const getSupportInfo = async () => {
   return {
-    supportEmail: 'support@share2go.app',
-    appealEmail: 'appeals@share2go.app',
-    supportPhone: '+91 98765 43210',
-    whatsappHelpline: '+91 98765 43210',
+    supportEmail: env.support.email,
+    appealEmail: env.support.appealEmail,
+    // Empty string = not configured; the app hides the option instead of dialling a placeholder.
+    supportPhone: env.support.phone,
+    whatsappHelpline: env.support.whatsapp,
+    safetyHelpline: env.support.safetyHelpline,
     workingHours: 'Monday – Sunday, 9:00 AM – 9:00 PM IST',
-    emergencyHelpline: '112 / +91 98765 43211',
+    emergencyHelpline: '112',
     categories: [
       { id: 'ACCOUNT_DEACTIVATED', label: 'Account Deactivated / Appeal Reactivation' },
       { id: 'DOCUMENT_VERIFICATION', label: 'Driving License / RC Verification' },

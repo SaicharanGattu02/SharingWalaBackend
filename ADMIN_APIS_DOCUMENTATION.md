@@ -1,4 +1,4 @@
-# 🛡️ SHARE2GO — Admin Portal API Specification & Implementation Guide
+# 🛡️ SharingWala — Admin Portal API Specification & Implementation Guide
 
 > **Architecture Directive**: Modular Monolith (Clean Architecture)  
 > **Base URL**: `http://localhost:5000/api/v1/admin`  
@@ -9,7 +9,7 @@
 
 ## 📌 Executive Summary
 
-The SHARE2GO Admin API suite provides complete administrative control, verification workflows, safety incident resolutions, fare guardrail configurations, promotional banner management, and fine-grained Role-Based Access Control (RBAC).
+The SharingWala Admin API suite provides complete administrative control, verification workflows, safety incident resolutions, fare guardrail configurations, promotional banner management, and fine-grained Role-Based Access Control (RBAC).
 
 Every endpoint is constructed following clean architecture principles:
 - **Routes (`admin.routes.js`)**: Semantic REST endpoints protected by `authenticateAdmin` and `requireAdminPermission(...)`.
@@ -23,7 +23,7 @@ Every endpoint is constructed following clean architecture principles:
 
 | Role | Email | Password | Access Privileges |
 | :--- | :--- | :--- | :--- |
-| **Super Admin** | `admin@share2go.com` | `Admin@123` | Unrestricted full access to all endpoints and settings |
+| **Super Admin** | `admin@sharingwala.com` | `Admin@123` | Unrestricted full access to all endpoints and settings |
 
 ---
 
@@ -130,7 +130,7 @@ Every endpoint is constructed following clean architecture principles:
 - **Request Body**:
 ```json
 {
-  "email": "admin@share2go.com",
+  "email": "admin@sharingwala.com",
   "password": "Admin@123"
 }
 ```
@@ -148,7 +148,7 @@ Every endpoint is constructed following clean architecture principles:
     "admin": {
       "id": "admin_super_01",
       "name": "Master Super Administrator",
-      "email": "admin@share2go.com",
+      "email": "admin@sharingwala.com",
       "roles": ["SUPER_ADMIN"],
       "permissions": ["users.view", "users.update", "users.block", "..."],
       "lastLoginAt": "2026-11-01T12:00:00.000Z"
@@ -540,7 +540,7 @@ Every endpoint is constructed following clean architecture principles:
   "ctaText": "Publish Now",
   "actionType": "NAVIGATE",
   "actionUrl": "/rider/publish-ride",
-  "deepLink": "share2go://rider/publish",
+  "deepLink": "sharingwala://rider/publish",
   "gradientColors": ["#1E3A8A", "#3B82F6"],
   "priority": 1,
   "isActive": true
@@ -570,7 +570,7 @@ Every endpoint is constructed following clean architecture principles:
 ```json
 {
   "name": "Kavitha Sharma",
-  "email": "kavitha.support@share2go.com",
+  "email": "kavitha.support@sharingwala.com",
   "password": "StaffSecret#2026",
   "roleIds": ["role_verify", "role_support"]
 }
@@ -597,7 +597,7 @@ Every endpoint is constructed following clean architecture principles:
 ```bash
 curl -X POST http://localhost:5000/api/v1/admin/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"email":"admin@share2go.com","password":"Admin@123"}'
+  -d '{"email":"admin@sharingwala.com","password":"Admin@123"}'
 ```
 
 ### Step 2: Fetch Dashboard Metrics

@@ -253,7 +253,7 @@ export const geocodePlaceName = async (placeName, { countryHint = 'India' } = {}
       const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`;
       const res = await fetch(url, {
         signal: controller.signal,
-        headers: { 'User-Agent': 'Share2Go-Backend/1.0' },
+        headers: { 'User-Agent': 'SharingWala-Backend/1.0' },
       });
       clearTimeout(timer);
 
@@ -306,7 +306,7 @@ export const ensureRideRoadRoute = async (prisma, ride) => {
       '?overview=full&geometries=polyline';
     const res = await fetch(url, {
       signal: controller.signal,
-      headers: { 'User-Agent': 'Share2Go-Backend/1.0' },
+      headers: { 'User-Agent': 'SharingWala-Backend/1.0' },
     });
     clearTimeout(timer);
     if (!res.ok) return base;

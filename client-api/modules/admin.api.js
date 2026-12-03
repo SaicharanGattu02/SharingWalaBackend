@@ -3,7 +3,7 @@ import httpClient from '../httpClient.js';
 /**
  * 🛡️ PLATFORM ADMINISTRATION API SERVICE
  * Connects to: /api/v1/admin
- * Powering the SHARE2GO Admin Web Panel (sharingwalaadmin)
+ * Powering the SharingWala Admin Web Panel (sharingwalaadmin)
  */
 export const adminApi = {
   // ==========================================

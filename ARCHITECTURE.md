@@ -1,4 +1,4 @@
-# 🏛️ SHARE2GO Backend System Architecture & Folder Guide
+# 🏛️ SharingWala Backend System Architecture & Folder Guide
 
 > **Architectural Pattern**: Modular Monolith (Clean Architecture)  
 > **API Version**: `v1` (`/api/v1`)  
@@ -10,14 +10,14 @@
 
 ## 📌 1. High-Level Architectural Overview
 
-The SHARE2GO backend is partitioned into **3 Primary Domains**, ensuring absolute separation of concerns while keeping shared services fully reusable:
+The SharingWala backend is partitioned into **3 Primary Domains**, ensuring absolute separation of concerns while keeping shared services fully reusable:
 
 ```mermaid
 graph TD
     ClientAdmin["🛡️ Admin Web Panel<br/>(sharingwalaadmin)"] -->|Bearer Token| AdminGateway["🛡️ Admin Gateway<br/>/api/v1/admin/*"]
-    ClientApp["📱 Mobile Flutter App<br/>(share2go)"] -->|User/Driver JWT| AppGateway["📱 App Gateway<br/>/api/v1/*"]
+    ClientApp["📱 Mobile Flutter App<br/>(sharingwala)"] -->|User/Driver JWT| AppGateway["📱 App Gateway<br/>/api/v1/*"]
 
-    subgraph BackendGateway["SHARE2GO Central API Gateway (/api/v1)"]
+    subgraph BackendGateway["SharingWala Central API Gateway (/api/v1)"]
         AdminGateway
         AppGateway
         CommonGateway["🛠️ Central Common Services<br/>/api/v1/{auth, chat, upload, sos, etc.}"]
