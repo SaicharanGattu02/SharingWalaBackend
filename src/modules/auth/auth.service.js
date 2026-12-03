@@ -205,29 +205,6 @@ export const registerUser = async ({ username, displayName, phone, email, passwo
           roles: authMeta.roles,
         },
       };
-    },
-    () => {
-      const mockUser = {
-        id: `dev_user_${Date.now().toString().slice(-6)}`,
-        uuid: '107e7fa5-cfdf-405f-b1bb-cc5038912f6d',
-        username: normalizedUsername,
-        displayName,
-        phone: normalizedPhone,
-        email: normalizedEmail || null,
-        gender: gender || 'PREFER_NOT_TO_SAY',
-        status: 'ACTIVE',
-        avatarUrl: null,
-        driverProfile: null,
-      };
-      const authMeta = generateAuthTokens(mockUser);
-      return {
-        ...authMeta,
-        user: {
-          ...mockUser,
-          role: authMeta.role,
-          roles: authMeta.roles,
-        },
-      };
     }
   );
 };
@@ -332,29 +309,6 @@ export const loginUser = async ({ identifier, password, deviceId, deviceType, de
         ...authMeta,
         user: {
           ...safeUser,
-          role: authMeta.role,
-          roles: authMeta.roles,
-        },
-      };
-    },
-    () => {
-      const mockUser = {
-        id: 'dev_user_543210',
-        uuid: '107e7fa5-cfdf-405f-b1bb-cc5038912f6d',
-        username: 'sai_commuter',
-        displayName: 'Sai Krishna',
-        phone: trimmedIdentifier.startsWith('+') ? trimmedIdentifier : `+91${trimmedIdentifier.slice(-10)}`,
-        email: 'sai@share2go.app',
-        gender: 'MALE',
-        status: 'ACTIVE',
-        avatarUrl: null,
-        driverProfile: null,
-      };
-      const authMeta = generateAuthTokens(mockUser);
-      return {
-        ...authMeta,
-        user: {
-          ...mockUser,
           role: authMeta.role,
           roles: authMeta.roles,
         },
@@ -481,25 +435,7 @@ export const loginOrRegisterWithPhone = async ({ phone, otp, deviceId, deviceTyp
       }
 
       return existingUser;
-    },
-    () => {
-      // Instant development mock user returned in <1ms without 30s connection timeout
-      const isDevNewUser = !digitsOnly.endsWith('0');
-      isNewUser = isDevNewUser;
-      return {
-        id: `dev_user_${digitsOnly.slice(-6)}`,
-        uuid: '107e7fa5-cfdf-405f-b1bb-cc5038912f6d',
-        username: `user_${digitsOnly.slice(-6)}`,
-        displayName: isDevNewUser ? 'New Commuter' : 'Sai Krishna',
-        phone: normalizedPhone,
-        email: `user_${digitsOnly.slice(-6)}@share2go.app`,
-        gender: 'MALE',
-        status: 'ACTIVE',
-        avatarUrl: null,
-        driverProfile: null,
-      };
-    },
-    1500
+    }
   );
 
   const authMeta = generateAuthTokens(user);
@@ -562,22 +498,7 @@ export const refreshAuthToken = async ({ refreshToken, deviceId, deviceType, fcm
       }
 
       return dbUser;
-    },
-    () => {
-      return {
-        id: decoded.userId,
-        uuid: '107e7fa5-cfdf-405f-b1bb-cc5038912f6d',
-        username: 'sai_commuter',
-        displayName: 'Sai Krishna',
-        phone: '+919876543210',
-        email: 'sai@share2go.app',
-        gender: 'MALE',
-        status: 'ACTIVE',
-        avatarUrl: null,
-        driverProfile: null,
-      };
-    },
-    1500
+    }
   );
 
   const authMeta = generateAuthTokens(user);
@@ -637,8 +558,7 @@ export const logoutUser = async (userId, deviceId = null) => {
       } catch (_) {}
 
       return { success: true, message: 'Logged out successfully' };
-    },
-    () => ({ success: true, message: 'Logged out successfully' })
+    }
   );
 };
 
@@ -695,12 +615,6 @@ export const getAccountStatus = async (token) => {
           ? 'Account is active and verified.'
           : `Account status is ${user.status}. Please contact support to submit an appeal.`,
       };
-    },
-    () => ({
-      userId: decoded.userId,
-      status: 'ACTIVE',
-      isActive: true,
-      message: 'Account status check (fallback mode)',
-    })
+    }
   );
 };

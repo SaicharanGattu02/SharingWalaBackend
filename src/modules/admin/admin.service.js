@@ -25,8 +25,10 @@ export const logAdminActivity = async ({
   ipAddress = '127.0.0.1',
 }) => {
   if (!adminId) return null;
-  return await withDbTimeout(
-    async () => {
+  // The audit log must never make the admin's action itself fail, so a
+  // logging failure is reported in the server log and skipped.
+  try {
+    return await withDbTimeout(async () => {
       return await prisma.adminActivityLog.create({
         data: {
           adminId,
@@ -38,10 +40,11 @@ export const logAdminActivity = async ({
           ipAddress: ipAddress || '127.0.0.1',
         },
       });
-    },
-    () => null,
-    1000
-  );
+    });
+  } catch (err) {
+    console.warn('⚠️ [AUDIT LOG] Could not record admin activity:', err.message);
+    return null;
+  }
 };
 
 // ==============================================================================
@@ -179,21 +182,6 @@ export const adminLogin = async ({ email, password }, ipAddress = '127.0.0.1') =
         tempToken,
         message: 'Verification code sent to +91 76749 52516',
       };
-    },
-    () => {
-      // Instant Dev Mode Mock Admin 2FA
-      const tempToken = jwt.sign(
-        { adminId: 'admin_super_01', email: normalizedEmail, action: 'ADMIN_OTP_2FA' },
-        env.jwt.accessSecret,
-        { expiresIn: '10m' }
-      );
-      return {
-        requiresOtp: true,
-        phone: ADMIN_2FA_PHONE,
-        maskedPhone: '+91 76749 ***16',
-        tempToken,
-        message: 'Verification code sent to +91 76749 52516',
-      };
     }
   );
 };
@@ -312,19 +300,6 @@ export const adminVerifyOtp = async ({ tempToken, otp, fcmToken, fcm_token }, ip
       });
 
       return generateAdminTokens(admin);
-    },
-    () => {
-      const mockAdmin = {
-        id: decoded.adminId || 'admin_super_01',
-        name: 'Master Super Administrator',
-        email: decoded.email || 'admin@sharingwala.com',
-        roles: ['SUPER_ADMIN'],
-        lastLoginAt: new Date(),
-      };
-      if (resolvedFcmToken) {
-        registerUserFcmToken(mockAdmin.id, resolvedFcmToken);
-      }
-      return generateAdminTokens(mockAdmin);
     }
   );
 };
@@ -385,14 +360,6 @@ export const adminRefreshToken = async ({ refreshToken }) => {
       }
 
       return generateAdminTokens(admin);
-    },
-    () => {
-      return generateAdminTokens({
-        id: decoded.adminId || 'admin_super_01',
-        name: 'Master Super Administrator',
-        email: 'admin@sharingwala.com',
-        roles: ['SUPER_ADMIN'],
-      });
     }
   );
 };
@@ -433,30 +400,7 @@ export const adminGetMe = async (adminId) => {
         roles,
         permissions: Array.from(permissions),
       };
-    },
-    () => ({
-      id: adminId,
-      name: 'Master Super Administrator',
-      email: 'admin@sharingwala.com',
-      isActive: true,
-      roles: ['SUPER_ADMIN'],
-      permissions: [
-        'users.view',
-        'users.update',
-        'users.block',
-        'drivers.verify',
-        'vehicles.verify',
-        'rides.view',
-        'rides.cancel',
-        'reports.view',
-        'reports.resolve',
-        'communities.manage',
-        'pricing.manage',
-        'banners.manage',
-        'staff.manage',
-      ],
-      createdAt: new Date().toISOString(),
-    })
+    }
   );
 };
 
@@ -484,8 +428,7 @@ export const adminChangePassword = async (adminId, { currentPassword, newPasswor
       });
 
       return { message: 'Administrative password updated successfully' };
-    },
-    () => ({ message: 'Administrative password updated successfully' })
+    }
   );
 };
 
@@ -552,16 +495,7 @@ export const getDashboardStats = async () => {
           total: totalCommunities,
         },
       };
-    },
-    () => ({
-      users: { total: 1248, active: 1195, suspended: 53 },
-      drivers: { total: 312, pendingVerification: 14, approved: 298 },
-      vehicles: { total: 345, pendingVerification: 18 },
-      rides: { active: 87, completed: 3420, total: 3507 },
-      bookings: { total: 7890 },
-      trustAndSafety: { openReports: 3 },
-      communities: { total: 24 },
-    })
+    }
   );
 };
 
@@ -601,16 +535,7 @@ export const getDashboardCharts = async () => {
         ],
         userGrowth: months.map((m, i) => ({ month: m.label, count: users[i] })),
       };
-    },
-    // Database unavailable: empty charts (never made-up numbers).
-    () => ({
-      rideTrends: months.map((m) => ({ month: m.label, rides: 0, bookings: 0 })),
-      modeDistribution: [
-        { mode: 'CAR', count: 0 },
-        { mode: 'BIKE', count: 0 },
-      ],
-      userGrowth: months.map((m) => ({ month: m.label, count: 0 })),
-    })
+    }
   );
 };
 
@@ -641,21 +566,7 @@ export const getDashboardRecentActivities = async () => {
       ]);
 
       return { recentLogs, pendingDrivers, recentReports };
-    },
-    () => ({
-      recentLogs: [
-        {
-          id: 'log_01',
-          action: 'DRIVER_APPROVED',
-          entityType: 'DRIVER_PROFILE',
-          entityId: 'drv_01',
-          createdAt: new Date().toISOString(),
-          admin: { name: 'Master Super Administrator' },
-        },
-      ],
-      pendingDrivers: [],
-      recentReports: [],
-    })
+    }
   );
 };
 
@@ -736,36 +647,7 @@ export const getUsers = async (query) => {
           isDriver: Boolean(u.driverProfile),
         })),
       };
-    },
-    () => ({
-      pagination: { page, limit, total: 2, totalPages: 1 },
-      users: [
-        {
-          id: 'dev_user_1',
-          username: 'sai_commuter',
-          displayName: 'Sai Krishna',
-          phone: '+919876543210',
-          email: 'sai@techcorp.com',
-          status: 'ACTIVE',
-          role: 'RIDER',
-          isDriver: true,
-          gender: 'MALE',
-          createdAt: new Date().toISOString(),
-        },
-        {
-          id: 'dev_user_2',
-          username: 'ravi_tech',
-          displayName: 'Ravi Teja',
-          phone: '+919123456789',
-          email: 'ravi@inbox.com',
-          status: 'ACTIVE',
-          role: 'USER',
-          isDriver: false,
-          gender: 'MALE',
-          createdAt: new Date().toISOString(),
-        },
-      ],
-    })
+    }
   );
 };
 
@@ -801,23 +683,7 @@ export const getUserDetails = async (userId) => {
       if (!user) throw new ApiError(404, 'User not found');
       const { passwordHash: _, ...safeUser } = user;
       return safeUser;
-    },
-    () => ({
-      id: userId,
-      username: 'sai_commuter',
-      displayName: 'Sai Krishna',
-      phone: '+919876543210',
-      email: 'sai@share2go.app',
-      status: 'ACTIVE',
-      driverProfile: {
-        id: 'drv_01',
-        licenseNumber: 'TS0920210045892',
-        verificationStatus: 'APPROVED',
-        vehicles: [],
-      },
-      emergencyContacts: [],
-      devices: [],
-    })
+    }
   );
 };
 
@@ -859,8 +725,7 @@ export const updateUserStatus = async (adminId, userId, { status, reason }, ipAd
         status: updated.status,
         message: `User status successfully changed to ${status}`,
       };
-    },
-    () => ({ id: userId, status, message: `User status successfully changed to ${status}` })
+    }
   );
 };
 
@@ -887,8 +752,7 @@ export const updateUserDetails = async (adminId, userId, data, ipAddress) => {
 
       const { passwordHash: _, ...safeUser } = updated;
       return safeUser;
-    },
-    () => ({ id: userId, ...data })
+    }
   );
 };
 
@@ -912,8 +776,7 @@ export const deleteUser = async (adminId, userId, ipAddress) => {
       });
 
       return { message: 'User deleted successfully' };
-    },
-    () => ({ message: 'User deleted successfully' })
+    }
   );
 };
 
@@ -967,25 +830,7 @@ export const getDrivers = async (query) => {
         pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
         drivers,
       };
-    },
-    () => ({
-      pagination: { page, limit, total: 1, totalPages: 1 },
-      drivers: [
-        {
-          id: 'drv_01',
-          licenseNumber: 'TS0920210045892',
-          licenseExpiryDate: '2035-12-31T00:00:00.000Z',
-          verificationStatus: 'PENDING',
-          user: {
-            id: 'dev_user_1',
-            displayName: 'Sai Krishna',
-            phone: '+919876543210',
-          },
-          vehicles: [],
-          documents: [],
-        },
-      ],
-    })
+    }
   );
 };
 
@@ -1009,15 +854,7 @@ export const getDriverDetails = async (driverId) => {
 
       if (!driver) throw new ApiError(404, 'Driver profile not found');
       return driver;
-    },
-    () => ({
-      id: driverId,
-      licenseNumber: 'TS0920210045892',
-      verificationStatus: 'PENDING',
-      user: { displayName: 'Sai Krishna' },
-      vehicles: [],
-      documents: [],
-    })
+    }
   );
 };
 
@@ -1065,8 +902,7 @@ export const verifyDriver = async (adminId, driverId, { status, rejectionReason 
         verificationStatus: updated.verificationStatus,
         message: `Driver profile verification status updated to ${status}`,
       };
-    },
-    () => ({ id: driverId, verificationStatus: status, message: `Driver verification updated to ${status}` })
+    }
   );
 };
 
@@ -1100,8 +936,7 @@ export const verifyDriverDocument = async (adminId, documentId, { status, reject
         status: updated.status,
         message: `Driver document verification status updated to ${status}`,
       };
-    },
-    () => ({ id: documentId, status, message: `Driver document verification updated to ${status}` })
+    }
   );
 };
 
@@ -1151,21 +986,7 @@ export const getVehicles = async (query) => {
         pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
         vehicles,
       };
-    },
-    () => ({
-      pagination: { page, limit, total: 1, totalPages: 1 },
-      vehicles: [
-        {
-          id: 'veh_01',
-          registrationNumber: 'TS08EM1234',
-          vehicleType: 'CAR',
-          make: 'Honda',
-          model: 'City ZX',
-          status: 'PENDING',
-          driver: { user: { displayName: 'Sai Krishna' } },
-        },
-      ],
-    })
+    }
   );
 };
 
@@ -1186,15 +1007,7 @@ export const getVehicleDetails = async (vehicleId) => {
 
       if (!vehicle) throw new ApiError(404, 'Vehicle not found');
       return vehicle;
-    },
-    () => ({
-      id: vehicleId,
-      registrationNumber: 'TS08EM1234',
-      vehicleType: 'CAR',
-      make: 'Honda',
-      model: 'City ZX',
-      status: 'APPROVED',
-    })
+    }
   );
 };
 
@@ -1227,8 +1040,7 @@ export const verifyVehicle = async (adminId, vehicleId, { status, rejectionReaso
         status: updated.status,
         message: `Vehicle verification status updated to ${status}`,
       };
-    },
-    () => ({ id: vehicleId, status, message: `Vehicle verification updated to ${status}` })
+    }
   );
 };
 
@@ -1261,8 +1073,7 @@ export const verifyVehicleInsurance = async (adminId, insuranceId, { status, rej
         verificationStatus: updated.verificationStatus,
         message: `Insurance verification updated to ${status}`,
       };
-    },
-    () => ({ id: insuranceId, verificationStatus: status, message: `Insurance updated to ${status}` })
+    }
   );
 };
 
@@ -1317,22 +1128,7 @@ export const getRides = async (query) => {
         pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
         rides,
       };
-    },
-    () => ({
-      pagination: { page, limit, total: 1, totalPages: 1 },
-      rides: [
-        {
-          id: 'ride_01',
-          startLocationName: 'Miyapur Metro',
-          endLocationName: 'Cyber Towers',
-          departureAt: new Date().toISOString(),
-          status: 'PUBLISHED',
-          totalSeats: 3,
-          availableSeats: 2,
-          driver: { user: { displayName: 'Sai Krishna' } },
-        },
-      ],
-    })
+    }
   );
 };
 
@@ -1343,35 +1139,52 @@ export const getRideDetails = async (rideId) => {
         where: { id: rideId },
         include: {
           driver: {
-            include: { user: true },
+            include: {
+              // Never send the full user row: it holds the password hash.
+              user: {
+                select: {
+                  id: true,
+                  displayName: true,
+                  phone: true,
+                  email: true,
+                  avatarUrl: true,
+                  gender: true,
+                  status: true,
+                },
+              },
+            },
           },
           vehicle: true,
-          route: { include: { waypoints: true } },
-          stops: true,
+          // The admin view needs only the totals, not the large polyline and points.
+          route: { select: { distanceKm: true, durationMinutes: true } },
+          stops: { orderBy: { sequence: 'asc' } },
           pricing: true,
           bookings: {
+            orderBy: { requestedAt: 'desc' },
             include: {
               passenger: { select: { id: true, displayName: true, phone: true, avatarUrl: true } },
               pickupStop: true,
               dropoffStop: true,
             },
           },
-          ratings: true,
-          reports: true,
+          ratings: {
+            include: {
+              fromUser: { select: { id: true, displayName: true } },
+              toUser: { select: { id: true, displayName: true } },
+            },
+          },
+          reports: {
+            include: {
+              reporter: { select: { id: true, displayName: true } },
+              reportedUser: { select: { id: true, displayName: true } },
+            },
+          },
         },
       });
 
       if (!ride) throw new ApiError(404, 'Ride not found');
       return ride;
-    },
-    () => ({
-      id: rideId,
-      startLocationName: 'Miyapur',
-      endLocationName: 'Hitech City',
-      status: 'PUBLISHED',
-      driver: { user: { displayName: 'Sai Krishna' } },
-      bookings: [],
-    })
+    }
   );
 };
 
@@ -1429,8 +1242,7 @@ export const cancelRideByAdmin = async (adminId, rideId, { cancellationReason },
         status: updated.status,
         message: 'Ride cancelled and affected passengers notified',
       };
-    },
-    () => ({ id: rideId, status: 'CANCELLED', message: 'Ride cancelled successfully' })
+    }
   );
 };
 
@@ -1473,19 +1285,7 @@ export const getTrips = async (query) => {
         pagination: { page, limit, total: combined.length, totalPages: 1 },
         trips: combined,
       };
-    },
-    () => ({
-      pagination: { page, limit, total: 1, totalPages: 1 },
-      trips: [
-        {
-          id: 'trip_01',
-          kind: 'BIKER_TRIP',
-          title: 'Weekend Ananthagiri Hills Ride',
-          status: 'PUBLISHED',
-          organizer: { displayName: 'Sai Krishna' },
-        },
-      ],
-    })
+    }
   );
 };
 
@@ -1535,19 +1335,7 @@ export const getBookings = async (query) => {
         pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
         bookings,
       };
-    },
-    () => ({
-      pagination: { page, limit, total: 1, totalPages: 1 },
-      bookings: [
-        {
-          id: 'bk_01',
-          seatsRequested: 1,
-          status: 'ACCEPTED',
-          passenger: { displayName: 'Ravi Teja' },
-          ride: { startLocationName: 'Miyapur', endLocationName: 'Cyber Towers' },
-        },
-      ],
-    })
+    }
   );
 };
 
@@ -1572,13 +1360,7 @@ export const getBookingDetails = async (bookingId) => {
 
       if (!booking) throw new ApiError(404, 'Booking not found');
       return booking;
-    },
-    () => ({
-      id: bookingId,
-      status: 'ACCEPTED',
-      seatsRequested: 1,
-      passenger: { displayName: 'Ravi Teja' },
-    })
+    }
   );
 };
 
@@ -1611,8 +1393,7 @@ export const updateBookingStatusByAdmin = async (adminId, bookingId, { status, a
         status: updated.status,
         message: `Booking status changed to ${status}`,
       };
-    },
-    () => ({ id: bookingId, status, message: `Booking status changed to ${status}` })
+    }
   );
 };
 
@@ -1649,21 +1430,7 @@ export const getSafetyReports = async (query) => {
         pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
         reports,
       };
-    },
-    () => ({
-      pagination: { page, limit, total: 1, totalPages: 1 },
-      reports: [
-        {
-          id: 'rep_01',
-          reason: 'NO_SHOW',
-          description: 'Passenger did not arrive at pickup spot',
-          status: 'OPEN',
-          reporter: { displayName: 'Sai Krishna' },
-          reportedUser: { displayName: 'Ravi Teja' },
-          createdAt: new Date().toISOString(),
-        },
-      ],
-    })
+    }
   );
 };
 
@@ -1685,14 +1452,7 @@ export const getSafetyReportDetails = async (reportId) => {
 
       if (!report) throw new ApiError(404, 'Safety report not found');
       return report;
-    },
-    () => ({
-      id: reportId,
-      reason: 'UNSAFE_DRIVING',
-      status: 'OPEN',
-      reporter: { displayName: 'Ravi Teja' },
-      reportedUser: { displayName: 'Sai Krishna' },
-    })
+    }
   );
 };
 
@@ -1753,8 +1513,7 @@ export const resolveSafetyReport = async (
         status: updated.status,
         message: `Report marked as ${status}`,
       };
-    },
-    () => ({ id: reportId, status, message: `Report marked as ${status}` })
+    }
   );
 };
 
@@ -1797,20 +1556,7 @@ export const getCommunities = async (query) => {
         pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
         communities,
       };
-    },
-    () => ({
-      pagination: { page, limit, total: 1, totalPages: 1 },
-      communities: [
-        {
-          id: 'comm_01',
-          name: 'Hyderabad Tech Park Commuters',
-          type: 'OFFICE',
-          domainRestriction: '@techcorp.com',
-          isActive: true,
-          _count: { members: 142 },
-        },
-      ],
-    })
+    }
   );
 };
 
@@ -1830,8 +1576,7 @@ export const getCommunityDetails = async (communityId) => {
       });
       if (!comm) throw new ApiError(404, 'Community not found');
       return comm;
-    },
-    () => ({ id: communityId, name: 'Hyderabad Tech Park Commuters', type: 'OFFICE' })
+    }
   );
 };
 
@@ -1852,8 +1597,7 @@ export const createCommunityByAdmin = async (adminId, data, ipAddress) => {
       });
 
       return comm;
-    },
-    () => ({ id: `comm_${Date.now()}`, ...data })
+    }
   );
 };
 
@@ -1875,8 +1619,7 @@ export const updateCommunityByAdmin = async (adminId, communityId, data, ipAddre
       });
 
       return comm;
-    },
-    () => ({ id: communityId, ...data })
+    }
   );
 };
 
@@ -1897,8 +1640,7 @@ export const deleteCommunityByAdmin = async (adminId, communityId, ipAddress) =>
       });
 
       return { message: 'Community deleted successfully' };
-    },
-    () => ({ message: 'Community deleted successfully' })
+    }
   );
 };
 
@@ -1923,27 +1665,7 @@ export const getPricingRules = async () => {
         createdAt: r.createdAt,
         updatedAt: r.updatedAt,
       }));
-    },
-    () => [
-      {
-        id: 'rule_car',
-        vehicleType: 'CAR',
-        minimumDistanceKm: 2.0,
-        maximumDistanceKm: 1500.0,
-        ratePerKm: 3.5,
-        maxContributionPerKm: 5.0,
-        isActive: true,
-      },
-      {
-        id: 'rule_bike',
-        vehicleType: 'BIKE',
-        minimumDistanceKm: 1.0,
-        maximumDistanceKm: 300.0,
-        ratePerKm: 1.5,
-        maxContributionPerKm: 2.5,
-        isActive: true,
-      },
-    ]
+    }
   );
 };
 
@@ -1960,8 +1682,7 @@ export const createPricingRule = async (adminId, data, ipAddress) => {
         ipAddress,
       });
       return rule;
-    },
-    () => ({ id: `rule_${Date.now()}`, ...data })
+    }
   );
 };
 
@@ -1981,8 +1702,7 @@ export const updatePricingRule = async (adminId, ruleId, data, ipAddress) => {
         ipAddress,
       });
       return updated;
-    },
-    () => ({ id: ruleId, ...data })
+    }
   );
 };
 
@@ -1998,8 +1718,7 @@ export const deletePricingRule = async (adminId, ruleId, ipAddress) => {
         ipAddress,
       });
       return { message: 'Pricing rule deleted successfully' };
-    },
-    () => ({ message: 'Pricing rule deleted successfully' })
+    }
   );
 };
 
@@ -2145,17 +1864,7 @@ export const getStaffUsers = async () => {
         ...u,
         roles: u.roles.map((r) => r.role?.name),
       }));
-    },
-    () => [
-      {
-        id: 'admin_super_01',
-        name: 'Master Super Administrator',
-        email: 'admin@sharingwala.com',
-        isActive: true,
-        roles: ['SUPER_ADMIN'],
-        createdAt: new Date().toISOString(),
-      },
-    ]
+    }
   );
 };
 
@@ -2192,14 +1901,7 @@ export const createStaffUser = async (adminId, { name, email, password, roleIds 
 
       const { passwordHash: _, ...safeStaff } = newStaff;
       return safeStaff;
-    },
-    () => ({
-      id: `admin_staff_${Date.now()}`,
-      name,
-      email: normalizedEmail,
-      isActive: true,
-      roles: ['SUPPORT_ADMIN'],
-    })
+    }
   );
 };
 
@@ -2238,8 +1940,7 @@ export const updateStaffUser = async (adminId, staffId, { name, email, roleIds, 
 
       const { passwordHash: _, ...safeStaff } = updated;
       return safeStaff;
-    },
-    () => ({ id: staffId, name, email, isActive })
+    }
   );
 };
 
@@ -2255,25 +1956,7 @@ export const getRolesAndPermissions = async () => {
         prisma.adminPermission.findMany(),
       ]);
       return { roles, permissions };
-    },
-    () => ({
-      roles: [
-        { id: 'role_super', name: 'SUPER_ADMIN', description: 'Full access' },
-        { id: 'role_verify', name: 'VERIFICATION_ADMIN', description: 'License & Vehicle review' },
-        { id: 'role_support', name: 'SUPPORT_ADMIN', description: 'Dispute & Reports review' },
-      ],
-      permissions: [
-        { id: 'perm_1', name: 'users.view' },
-        { id: 'perm_2', name: 'users.update' },
-        { id: 'perm_3', name: 'users.block' },
-        { id: 'perm_4', name: 'drivers.verify' },
-        { id: 'perm_5', name: 'vehicles.verify' },
-        { id: 'perm_6', name: 'rides.view' },
-        { id: 'perm_7', name: 'rides.cancel' },
-        { id: 'perm_8', name: 'reports.view' },
-        { id: 'perm_9', name: 'reports.resolve' },
-      ],
-    })
+    }
   );
 };
 
@@ -2303,21 +1986,7 @@ export const getAuditLogs = async (query) => {
         pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
         logs,
       };
-    },
-    () => ({
-      pagination: { page, limit, total: 1, totalPages: 1 },
-      logs: [
-        {
-          id: 'log_01',
-          action: 'ADMIN_LOGIN',
-          entityType: 'ADMIN_AUTH',
-          entityId: 'admin_super_01',
-          ipAddress: '127.0.0.1',
-          createdAt: new Date().toISOString(),
-          admin: { name: 'Master Super Administrator', email: 'admin@sharingwala.com' },
-        },
-      ],
-    })
+    }
   );
 };
 

@@ -169,6 +169,12 @@ const formatUserProfile = (user) => {
     formattedAvatar = 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80';
   }
 
+  const trimmedName = (user.displayName || '').trim();
+  const isProfileCompleted =
+    trimmedName.length > 0 &&
+    trimmedName !== 'New Commuter' &&
+    trimmedName !== 'Commuter';
+
   return {
     id: user.id,
     name: user.displayName,
@@ -191,6 +197,7 @@ const formatUserProfile = (user) => {
     trustedContacts,
     joinedCommunities,
     womenOnlyPreference: user.womenOnlyPreference || false,
+    isProfileCompleted,
   };
 };
 
@@ -328,23 +335,6 @@ export const getUserProfile = async (userId) => {
           },
         },
       });
-    },
-    () => {
-      return {
-        id: userId,
-        uuid: userId,
-        username: 'user_' + String(userId).slice(-6),
-        displayName: 'Commuter',
-        phone: '+919999999999',
-        email: 'user@share2go.app',
-        gender: 'MALE',
-        status: 'ACTIVE',
-        avatarUrl: null,
-        driverProfile: null,
-        emergencyContacts: [],
-        communityMemberships: [],
-        bookingsAsPassenger: [],
-      };
     }
   );
 
@@ -418,24 +408,6 @@ export const updateUserProfile = async (userId, data) => {
           bookingsAsPassenger: true,
         },
       });
-    },
-    () => {
-      return {
-        id: userId,
-        uuid: userId,
-        username: 'user_' + String(userId).slice(-6),
-        displayName: data.displayName || 'Commuter',
-        phone: '+919999999999',
-        email: 'user@share2go.app',
-        gender: data.gender || 'MALE',
-        status: 'ACTIVE',
-        avatarUrl: data.avatarUrl || null,
-        driverProfile: null,
-        emergencyContacts: [],
-        communityMemberships: [],
-        bookingsAsPassenger: [],
-        ...data,
-      };
     }
   );
 

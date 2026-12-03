@@ -55,7 +55,7 @@ export const SHARINGWALA_KB = [
     steps: [
       'Open Profile -> Vehicle Parking -> Park Your Vehicle (or ask me to find parking near a place).',
       'Filter by Bike, Car, or Other and search by area or landmark.',
-      'Select a slot, choose date & duration (hours), check the total amount, and tap Book Parking.',
+      'Select a slot, choose an Hourly, Weekly, or Monthly plan (with automatic discounts on weekly/monthly), check the total amount, and tap Book space.',
       'Use the in-app Call button on the details page to contact the host without sharing phone numbers.',
     ],
     notes: 'You can view or cancel active parking bookings anytime in My Parking.',

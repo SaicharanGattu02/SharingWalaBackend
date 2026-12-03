@@ -3,7 +3,6 @@ import { getIO } from '../../config/socket.js';
 import { sendRideNotificationPush, registerUserFcmToken } from '../../config/firebase.js';
 
 // In-memory fallback notification store for resilient local development
-const inMemoryNotifications = [];
 
 export const formatTimeAgo = (date) => {
   if (!date) return 'Just now';
@@ -146,8 +145,7 @@ export const getUnreadCount = async (userId) => {
           type: { not: 'CHAT_MESSAGE' },
         },
       });
-    },
-    () => inMemoryNotifications.filter((n) => n.userId === userId && !n.readAt && n.type !== 'CHAT_MESSAGE').length
+    }
   );
 };
 
@@ -213,14 +211,13 @@ export const createNotification = async ({
             data: stringifiedData,
           },
         });
-      },
-      null
+      }
     );
   } catch (err) {
     console.warn('[NotificationService] Database insert error:', err.message);
   }
 
-  // Fallback in-memory record for resilience
+  // Not saved (database unavailable): still deliver it live over the socket
   if (!newNotif) {
     newNotif = {
       id: `notif_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
@@ -232,8 +229,6 @@ export const createNotification = async ({
       readAt: null,
       createdAt: new Date(),
     };
-    inMemoryNotifications.unshift(newNotif);
-    if (inMemoryNotifications.length > 200) inMemoryNotifications.pop();
   }
 
   const formatted = mapNotificationMetadata(newNotif);
@@ -325,24 +320,6 @@ export const getUserNotifications = async (userId, { category, type, role, unrea
       ]);
 
       return { notifications, totalCount, unreadCount };
-    },
-    () => {
-      let filtered = inMemoryNotifications.filter((n) => n.userId === userId && n.type !== 'CHAT_MESSAGE');
-      if (isUnreadOnly) filtered = filtered.filter((n) => !n.readAt);
-      if (typeFilter) {
-        if (typeFilter.in) {
-          filtered = filtered.filter((n) => typeFilter.in.includes(n.type));
-        } else {
-          filtered = filtered.filter((n) => n.type === typeFilter);
-        }
-      }
-
-      const unreadCount = inMemoryNotifications.filter((n) => n.userId === userId && !n.readAt && n.type !== 'CHAT_MESSAGE').length;
-      return {
-        notifications: filtered.slice((safePage - 1) * safeLimit, safePage * safeLimit),
-        totalCount: filtered.length,
-        unreadCount,
-      };
     }
   );
 
@@ -376,10 +353,6 @@ export const markNotificationAsRead = async (userId, notificationId) => {
         where: { id: notificationId, userId },
         data: { readAt: new Date() },
       });
-    },
-    () => {
-      const found = inMemoryNotifications.find((n) => n.id === notificationId && n.userId === userId);
-      if (found) found.readAt = new Date();
     }
   );
 
@@ -402,11 +375,6 @@ export const markAllNotificationsAsRead = async (userId) => {
         where: { userId, readAt: null },
         data: { readAt: new Date() },
       });
-    },
-    () => {
-      inMemoryNotifications.forEach((n) => {
-        if (n.userId === userId && !n.readAt) n.readAt = new Date();
-      });
     }
   );
 
@@ -427,10 +395,6 @@ export const deleteNotification = async (userId, notificationId) => {
       await prisma.notification.deleteMany({
         where: { id: notificationId, userId },
       });
-    },
-    () => {
-      const idx = inMemoryNotifications.findIndex((n) => n.id === notificationId && n.userId === userId);
-      if (idx !== -1) inMemoryNotifications.splice(idx, 1);
     }
   );
 

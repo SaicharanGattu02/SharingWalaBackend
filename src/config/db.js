@@ -38,33 +38,47 @@ export const connectDB = async () => {
   }
 };
 
-const isPrismaQueryError = (err) => {
-  return Boolean(err?.code && typeof err.code === 'string' && err.code.startsWith('P'));
+/** Can't reach / lost the database (not a problem with the query itself). */
+const isConnectionError = (err) => {
+  if (!err) return false;
+  if (err.name === 'PrismaClientInitializationError' || err.name === 'PrismaClientRustPanicError') return true;
+  // P1xxx = connection / server errors (P1001 can't reach server, P1008 timeout, P1017 connection closed).
+  if (typeof err.code === 'string' && err.code.startsWith('P1')) return true;
+  // P2024 = timed out fetching a connection from the pool.
+  if (err.code === 'P2024') return true;
+  return ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENOTFOUND', 'PROTOCOL_CONNECTION_LOST'].includes(err.code);
 };
 
+const DB_TIMEOUT_MS = 8000;
+const DB_UNAVAILABLE_MESSAGE = 'The database is not responding right now. Please try again in a moment.';
+
 /**
- * Execute DB operation with a strict timeout (default 1.5s in dev, 8s in prod)
- * to prevent API requests from hanging.
+ * Runs a DB operation with a timeout so a request can never hang.
+ *
+ * If the database is unreachable, times out or the connection fails, this
+ * throws `ApiError(503)` with a clear message. It never substitutes sample /
+ * mock data, in any environment, so clients always see either real data or
+ * a real error. Callers that want a soft fallback must catch the error
+ * themselves and decide explicitly.
+ *
+ * Errors raised by the operation itself (ApiError, Prisma query errors such
+ * as P2002 / P2025) are passed through unchanged.
  */
-export const withDbTimeout = async (
-  dbOperation,
-  fallbackValue = null,
-  timeoutMs = env.isProduction ? 8000 : 1500
-) => {
-  // In development, if database was offline, quickly probe if it has come online (500ms max)
-  if (!isDbConnected && !env.isProduction) {
+export const withDbTimeout = async (dbOperation, timeoutMs = DB_TIMEOUT_MS) => {
+  // If an earlier call found the database offline, check quickly whether it
+  // is back before making the caller wait for the full timeout.
+  if (!isDbConnected) {
     let probeTimer;
     try {
       const probeTimeout = new Promise((_, reject) => {
-        probeTimer = setTimeout(() => reject(new Error('Probe timeout')), 500);
+        probeTimer = setTimeout(() => reject(new Error('Probe timeout')), 2000);
       });
       await Promise.race([prisma.$queryRawUnsafe('SELECT 1'), probeTimeout]);
       isDbConnected = true;
-      console.log('✅ MySQL reconnected successfully! Now saving all data to database.');
-    } catch {
-      if (fallbackValue !== null) {
-        return typeof fallbackValue === 'function' ? fallbackValue() : fallbackValue;
-      }
+      console.log('✅ MySQL connection is available again.');
+    } catch (err) {
+      console.warn('⚠️ [DB UNAVAILABLE]:', err.message);
+      throw new ApiError(503, DB_UNAVAILABLE_MESSAGE);
     } finally {
       if (probeTimer) clearTimeout(probeTimer);
     }
@@ -83,15 +97,22 @@ export const withDbTimeout = async (
     isDbConnected = true;
     return result;
   } catch (err) {
-    if (err instanceof ApiError || isPrismaQueryError(err)) {
-      throw err;
+    if (err instanceof ApiError) throw err;
+
+    if (err?.message?.startsWith('Database operation timed out')) {
+      // One slow query doesn't mean the connection is gone; keep it marked up.
+      console.warn('⚠️ [DB TIMEOUT]:', err.message);
+      throw new ApiError(503, DB_UNAVAILABLE_MESSAGE);
     }
-    isDbConnected = false;
-    console.warn('⚠️ [DB TIMEOUT/ERROR]:', err.message);
-    // Never silently serve mock/fallback data in production
-    if (!env.isProduction && fallbackValue !== null) {
-      return typeof fallbackValue === 'function' ? fallbackValue() : fallbackValue;
+
+    if (isConnectionError(err)) {
+      isDbConnected = false;
+      console.warn('⚠️ [DB CONNECTION ERROR]:', err.message);
+      throw new ApiError(503, DB_UNAVAILABLE_MESSAGE);
     }
+
+    // Query errors (P2xxx) and bugs in the operation keep their own error,
+    // so they are reported accurately instead of as "database down".
     throw err;
   } finally {
     if (timeoutTimer) clearTimeout(timeoutTimer);

@@ -40,22 +40,7 @@ export const authenticate = asyncHandler(async (req, res, next) => {
           },
         },
       });
-    },
-    env.isProduction
-      ? null
-      : () => {
-          return {
-            id: decoded.userId,
-            uuid: decoded.userId,
-            username: 'user_' + String(decoded.userId).slice(-6),
-            displayName: 'Commuter',
-            phone: '+919999999999',
-            email: 'user@share2go.app',
-            gender: 'MALE',
-            status: 'ACTIVE',
-            driverProfile: null,
-          };
-        }
+    }
   );
 
   if (!user) {
@@ -86,8 +71,7 @@ export const authenticate = asyncHandler(async (req, res, next) => {
           },
           orderBy: { lastActiveAt: 'desc' },
         });
-      },
-      null
+      }
     );
 
     // Only reject if an actual hardware device session exists and is different from current device
