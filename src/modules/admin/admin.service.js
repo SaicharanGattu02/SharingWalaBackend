@@ -180,7 +180,7 @@ export const adminLogin = async ({ email, password }, ipAddress = '127.0.0.1') =
         phone: ADMIN_2FA_PHONE,
         maskedPhone: '+91 76749 ***16',
         tempToken,
-        message: 'Verification code sent to +91 76749 52516',
+        message: 'Verification code sent to +91 76749 ***16',
       };
     }
   );
@@ -455,7 +455,7 @@ export const getDashboardStats = async () => {
         prisma.user.count({ where: { deletedAt: null } }),
         prisma.user.count({ where: { status: 'ACTIVE', deletedAt: null } }),
         prisma.driverProfile.count(),
-        prisma.driverProfile.count({ where: { verificationStatus: 'PENDING' } }),
+        prisma.driverProfile.count({ where: { verificationStatus: 'PENDING', NOT: { licenseNumber: { startsWith: 'DL_' } } } }),
         prisma.vehicle.count({ where: { deletedAt: null } }),
         prisma.vehicle.count({ where: { status: 'PENDING', deletedAt: null } }),
         prisma.ride.count({ where: { status: { in: ['PUBLISHED', 'IN_PROGRESS', 'FULL'] } } }),
@@ -549,7 +549,7 @@ export const getDashboardRecentActivities = async () => {
           include: { admin: { select: { name: true, email: true } } },
         }),
         prisma.driverProfile.findMany({
-          where: { verificationStatus: 'PENDING' },
+          where: { verificationStatus: 'PENDING', NOT: { licenseNumber: { startsWith: 'DL_' } } },
           take: 5,
           orderBy: { createdAt: 'desc' },
           include: { user: { select: { displayName: true, phone: true } } },
@@ -792,6 +792,9 @@ export const getDrivers = async (query) => {
     async () => {
       const where = {};
       if (status) where.verificationStatus = status;
+      // "DL_<userId>" profiles exist only because a vehicle was added; no KYC was
+      // submitted yet, so they are not applications to review.
+      if (status === 'PENDING') where.NOT = { licenseNumber: { startsWith: 'DL_' } };
       if (search) {
         where.OR = [
           { licenseNumber: { contains: search } },

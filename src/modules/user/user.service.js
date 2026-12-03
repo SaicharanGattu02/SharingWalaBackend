@@ -204,6 +204,17 @@ const formatUserProfile = (user) => {
 /**
  * Format database Ride into Flutter Ride model
  */
+/**
+ * Only the ride's driver may see who requested a seat (names, phones, pickup
+ * points). Everyone else gets the card without passengerRequests.
+ */
+export const redactRideForViewer = (formatted, ride, viewerUserId) => {
+  const hostUserId = ride?.driver?.userId || ride?.driver?.user?.id;
+  if (viewerUserId && hostUserId && viewerUserId === hostUserId) return formatted;
+  formatted.passengerRequests = [];
+  return formatted;
+};
+
 export const formatRideForFlutter = (ride) => {
   const driver = ride.driver;
   const user = driver?.user;
@@ -731,30 +742,150 @@ export const searchUserRides = async (query = {}, currentUserId = null) => {
     whereClause.AND = andConditions;
   }
 
-  let rides = await prisma.ride.findMany({
-    where: whereClause,
-    include: {
-      driver: {
-        include: { user: true },
-      },
-      vehicle: true,
-      pricing: true,
-      stops: {
-        orderBy: { sequence: 'asc' },
-      },
-      bookings: {
-        select: {
-          id: true,
-          passengerId: true,
-          status: true,
-          seatsRequested: true,
-          totalCostContribution: true,
-          passengerNotes: true,
-          requestedAt: true,
-          createdAt: true,
-        },
+  // Search results are public: never load other passengers' bookings or the
+  // driver's full user row (passwordHash, phone). Only the viewer's own bookings
+  // are needed to show "request sent / accepted" on each card.
+  const rideSearchInclude = {
+    driver: {
+      select: {
+        id: true, userId: true, averageRating: true, totalRidesOffered: true, verificationStatus: true,
+        user: { select: { id: true, displayName: true, avatarUrl: true } },
       },
     },
+    vehicle: { select: { vehicleType: true, make: true, model: true, registrationNumber: true, color: true } },
+    pricing: true,
+    stops: { orderBy: { sequence: 'asc' } },
+    bookings: {
+      where: { passengerId: currentUserId || '__anonymous__' },
+      select: {
+        id: true, passengerId: true, status: true, seatsRequested: true, totalCostContribution: true,
+        passengerNotes: true, requestedAt: true, createdAt: true,
+      },
+    },
+  };
+
+  // Recurring routes do not depend on the main query: start it now.
+  // Query active recurring routes from database so they are always visible in search results
+  const recurringPromise = (async () => {
+  let dbRecurringRides = [];
+  try {
+    const recurringWhere = {
+      isActive: true,
+      totalSeats: { gte: seatsNeededNum },
+    };
+    if (mode && mode !== 'all') {
+      recurringWhere.vehicle = { vehicleType: mode === 'bikepool' ? 'BIKE' : 'CAR' };
+    }
+    if (isVerifiedOnly) {
+      recurringWhere.driver = { verificationStatus: 'APPROVED' };
+    }
+    const recAnd = [];
+    if (effectiveOrigin) {
+      const origClean = cleanLoc(effectiveOrigin);
+      if (origClean) recAnd.push({ startLocationName: { contains: origClean } });
+    }
+    if (effectiveDestination) {
+      const destClean = cleanLoc(effectiveDestination);
+      if (destClean) recAnd.push({ endLocationName: { contains: destClean } });
+    }
+    if (effectiveArea) {
+      const areaClean = cleanLoc(effectiveArea);
+      if (areaClean) {
+        recAnd.push({
+          OR: [
+            { startLocationName: { contains: areaClean } },
+            { endLocationName: { contains: areaClean } },
+          ],
+        });
+      }
+    }
+    if (keyword) {
+      const kwClean = cleanLoc(keyword) || keyword;
+      recAnd.push({
+        OR: [
+          { startLocationName: { contains: kwClean } },
+          { endLocationName: { contains: kwClean } },
+          { driver: { user: { displayName: { contains: kwClean } } } },
+        ],
+      });
+    }
+    if (recAnd.length > 0) {
+      recurringWhere.AND = recAnd;
+    }
+
+    const recRides = await prisma.recurringRide.findMany({
+      where: recurringWhere,
+      include: {
+        driver: {
+          select: {
+            userId: true, averageRating: true, totalRidesOffered: true, verificationStatus: true,
+            user: { select: { id: true, displayName: true, avatarUrl: true } },
+          },
+        },
+        vehicle: { select: { vehicleType: true, make: true, model: true, registrationNumber: true, color: true } },
+      },
+      take: 20,
+    });
+
+    dbRecurringRides = recRides.map((rec) => {
+      const driver = rec.driver;
+      const user = driver?.user;
+      const vehicle = rec.vehicle;
+      const recMode = vehicle?.vehicleType === 'BIKE' ? 'bikepool' : 'carpool';
+      let days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+      try {
+        if (rec.daysOfWeek) {
+          days = typeof rec.daysOfWeek === 'string' ? JSON.parse(rec.daysOfWeek) : rec.daysOfWeek;
+        }
+      } catch {}
+
+      const price = recMode === 'bikepool' ? 25.0 : 45.0;
+
+      return {
+        id: rec.id,
+        driverId: driver?.userId || user?.id || rec.driverId,
+        driverName: user?.displayName || 'Driver',
+        driverAvatar: user?.avatarUrl || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80',
+        rating: driver ? Number(driver.averageRating) : 4.9,
+        totalRides: driver?.totalRidesOffered || 15,
+        isVerified: driver?.verificationStatus === 'APPROVED',
+        routeMatchPercentage: 94,
+        origin: rec.startLocationName,
+        destination: rec.endLocationName,
+        departureTime: rec.departureTime || '08:30 AM',
+        date: `Recurring (${Array.isArray(days) ? days.join(', ') : 'Daily'})`,
+        mode: recMode,
+        rideType: 'recurring',
+        availableSeats: rec.totalSeats,
+        totalSeats: rec.totalSeats,
+        vehicleName: vehicle ? `${vehicle.make} ${vehicle.model}`.trim() : (recMode === 'bikepool' ? 'Motorcycle' : 'Sedan Car'),
+        vehicleNumber: vehicle?.registrationNumber || 'TS 09 EQ 1234',
+        vehicleColor: vehicle?.color || 'Black',
+        communityName: null,
+        pickupFlexibility: 'Flexible 5 mins stop',
+        notes: `Daily recurring commute (${Array.isArray(days) ? days.join(', ') : 'Daily'}). Split fuel cost.`,
+        status: 'available',
+        meetingPoint: `${rec.startLocationName} Main Gate`,
+        isWomenOnly: false,
+        pricePerSeat: price,
+        price,
+        isFree: false,
+        pricingType: 'COST_SHARING',
+        requestStatus: 'none',
+        bookingStatus: 'none',
+        isRequestSent: false,
+        userBooking: null,
+      };
+    });
+  } catch (err) {
+    console.error('Error fetching recurring rides for search:', err);
+  }
+  return dbRecurringRides;
+  })();
+
+  let rides = await prisma.ride.findMany({
+    where: whereClause,
+    include: rideSearchInclude,
     orderBy: { departureAt: 'asc' },
     take: 40,
   });
@@ -797,24 +928,7 @@ export const searchUserRides = async (query = {}, currentUserId = null) => {
 
     rides = await prisma.ride.findMany({
       where: relaxedWhere,
-      include: {
-        driver: { include: { user: true } },
-        vehicle: true,
-        pricing: true,
-        stops: { orderBy: { sequence: 'asc' } },
-        bookings: {
-          select: {
-            id: true,
-            passengerId: true,
-            status: true,
-            seatsRequested: true,
-            totalCostContribution: true,
-            passengerNotes: true,
-            requestedAt: true,
-            createdAt: true,
-          },
-        },
-      },
+      include: rideSearchInclude,
       orderBy: { departureAt: 'asc' },
       take: 40,
     });
@@ -835,24 +949,7 @@ export const searchUserRides = async (query = {}, currentUserId = null) => {
 
     rides = await prisma.ride.findMany({
       where: broadWhere,
-      include: {
-        driver: { include: { user: true } },
-        vehicle: true,
-        pricing: true,
-        stops: { orderBy: { sequence: 'asc' } },
-        bookings: {
-          select: {
-            id: true,
-            passengerId: true,
-            status: true,
-            seatsRequested: true,
-            totalCostContribution: true,
-            passengerNotes: true,
-            requestedAt: true,
-            createdAt: true,
-          },
-        },
-      },
+      include: rideSearchInclude,
       orderBy: { departureAt: 'asc' },
       take: 30,
     });
@@ -920,118 +1017,10 @@ export const searchUserRides = async (query = {}, currentUserId = null) => {
 
   futureRides.sort((a, b) => computeRideMatchScore(b) - computeRideMatchScore(a));
 
-  // Query active recurring routes from database so they are always visible in search results
-  let dbRecurringRides = [];
-  try {
-    const recurringWhere = {
-      isActive: true,
-      totalSeats: { gte: seatsNeededNum },
-    };
-    if (mode && mode !== 'all') {
-      recurringWhere.vehicle = { vehicleType: mode === 'bikepool' ? 'BIKE' : 'CAR' };
-    }
-    if (isVerifiedOnly) {
-      recurringWhere.driver = { verificationStatus: 'APPROVED' };
-    }
-    const recAnd = [];
-    if (effectiveOrigin) {
-      const origClean = cleanLoc(effectiveOrigin);
-      if (origClean) recAnd.push({ startLocationName: { contains: origClean } });
-    }
-    if (effectiveDestination) {
-      const destClean = cleanLoc(effectiveDestination);
-      if (destClean) recAnd.push({ endLocationName: { contains: destClean } });
-    }
-    if (effectiveArea) {
-      const areaClean = cleanLoc(effectiveArea);
-      if (areaClean) {
-        recAnd.push({
-          OR: [
-            { startLocationName: { contains: areaClean } },
-            { endLocationName: { contains: areaClean } },
-          ],
-        });
-      }
-    }
-    if (keyword) {
-      const kwClean = cleanLoc(keyword) || keyword;
-      recAnd.push({
-        OR: [
-          { startLocationName: { contains: kwClean } },
-          { endLocationName: { contains: kwClean } },
-          { driver: { user: { displayName: { contains: kwClean } } } },
-        ],
-      });
-    }
-    if (recAnd.length > 0) {
-      recurringWhere.AND = recAnd;
-    }
-
-    const recRides = await prisma.recurringRide.findMany({
-      where: recurringWhere,
-      include: {
-        driver: { include: { user: true } },
-        vehicle: true,
-      },
-      take: 20,
-    });
-
-    dbRecurringRides = recRides.map((rec) => {
-      const driver = rec.driver;
-      const user = driver?.user;
-      const vehicle = rec.vehicle;
-      const recMode = vehicle?.vehicleType === 'BIKE' ? 'bikepool' : 'carpool';
-      let days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
-      try {
-        if (rec.daysOfWeek) {
-          days = typeof rec.daysOfWeek === 'string' ? JSON.parse(rec.daysOfWeek) : rec.daysOfWeek;
-        }
-      } catch {}
-
-      const price = recMode === 'bikepool' ? 25.0 : 45.0;
-
-      return {
-        id: rec.id,
-        driverId: driver?.userId || user?.id || rec.driverId,
-        driverName: user?.displayName || 'Driver',
-        driverAvatar: user?.avatarUrl || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80',
-        rating: driver ? Number(driver.averageRating) : 4.9,
-        totalRides: driver?.totalRidesOffered || 15,
-        isVerified: driver?.verificationStatus === 'APPROVED',
-        routeMatchPercentage: 94,
-        origin: rec.startLocationName,
-        destination: rec.endLocationName,
-        departureTime: rec.departureTime || '08:30 AM',
-        date: `Recurring (${Array.isArray(days) ? days.join(', ') : 'Daily'})`,
-        mode: recMode,
-        rideType: 'recurring',
-        availableSeats: rec.totalSeats,
-        totalSeats: rec.totalSeats,
-        vehicleName: vehicle ? `${vehicle.make} ${vehicle.model}`.trim() : (recMode === 'bikepool' ? 'Motorcycle' : 'Sedan Car'),
-        vehicleNumber: vehicle?.registrationNumber || 'TS 09 EQ 1234',
-        vehicleColor: vehicle?.color || 'Black',
-        communityName: null,
-        pickupFlexibility: 'Flexible 5 mins stop',
-        notes: `Daily recurring commute (${Array.isArray(days) ? days.join(', ') : 'Daily'}). Split fuel cost.`,
-        status: 'available',
-        meetingPoint: `${rec.startLocationName} Main Gate`,
-        isWomenOnly: false,
-        pricePerSeat: price,
-        price,
-        isFree: false,
-        pricingType: 'COST_SHARING',
-        requestStatus: 'none',
-        bookingStatus: 'none',
-        isRequestSent: false,
-        userBooking: null,
-      };
-    });
-  } catch (err) {
-    console.error('Error fetching recurring rides for search:', err);
-  }
+  const dbRecurringRides = await recurringPromise;
 
   const combinedRides = [
-    ...futureRides.map((r) => enrichRideWithUserBooking(formatRideForFlutter(r), r.bookings, currentUserId)),
+    ...futureRides.map((r) => redactRideForViewer(enrichRideWithUserBooking(formatRideForFlutter(r), r.bookings, currentUserId), r, currentUserId)),
     ...dbRecurringRides,
   ];
 
@@ -1063,32 +1052,24 @@ export const searchUserRides = async (query = {}, currentUserId = null) => {
     return uniqueRides;
   }
 
-  // Final fallback initial commuter rides from Flutter MockDataService for instant preview
-  return defaultMockRides
-    .filter((r) => {
-      if (isWomenOnly && !r.isWomenOnly) return false;
-      if (isVerifiedOnly && !r.isVerified) return false;
-      if (mode && mode !== 'all' && r.mode !== mode) return false;
-      return true;
-    })
-    .map((r) => ({
-      ...r,
-      requestStatus: 'none',
-      bookingStatus: 'none',
-      isRequestSent: false,
-      userBooking: null,
-    }));
+  // No matching rides: return an empty list (the app shows its empty state).
+  return [];
 };
 
 /**
  * 5. Get Ride Details by ID
  */
 export const getRideDetails = async (rideId, currentUserId = null) => {
-  const ride = await prisma.ride.findUnique({
+  // Ride + the viewer's own rating are independent: fetch them together.
+  const [ride, existingRating] = await Promise.all([
+    prisma.ride.findUnique({
     where: { id: rideId },
     include: {
       driver: {
-        include: { user: true },
+        select: {
+          id: true, userId: true, averageRating: true, totalRidesOffered: true, verificationStatus: true,
+          user: { select: { id: true, displayName: true, avatarUrl: true } },
+        },
       },
       vehicle: true,
       pricing: true,
@@ -1104,7 +1085,11 @@ export const getRideDetails = async (rideId, currentUserId = null) => {
         orderBy: { createdAt: 'desc' },
       },
     },
-  });
+    }),
+    currentUserId
+      ? prisma.rating.findFirst({ where: { rideId, fromUserId: currentUserId } }).catch(() => null)
+      : Promise.resolve(null),
+  ]);
 
   if (!ride) {
     // Check if it's a stranger trip
@@ -1131,52 +1116,6 @@ export const getRideDetails = async (rideId, currentUserId = null) => {
       }
     } catch (e) {}
 
-    const mockRide = defaultMockRides.find((r) => r.id === rideId);
-    if (mockRide) {
-      let requestStatus = 'none';
-      let userBooking = null;
-
-      if (currentUserId) {
-        try {
-          const myBooking = await prisma.booking.findFirst({
-            where: {
-              rideId: mockRide.id,
-              passengerId: currentUserId,
-            },
-            orderBy: { createdAt: 'desc' },
-          });
-          if (myBooking) {
-            const statusLower = myBooking.status.toLowerCase();
-            requestStatus = statusLower === 'declined' ? 'rejected' : statusLower;
-            userBooking = {
-              bookingId: myBooking.id,
-              status: requestStatus,
-              seatsRequested: myBooking.seatsRequested,
-              totalFare: Number(myBooking.totalCostContribution || 0),
-              notes: myBooking.passengerNotes || '',
-              requestedAt: myBooking.requestedAt || myBooking.createdAt,
-            };
-          }
-        } catch (e) {}
-      }
-
-      return {
-        ...mockRide,
-        requestStatus,
-        bookingStatus: requestStatus,
-        isRequestSent: requestStatus !== 'none',
-        userBooking,
-        isFeedbackSubmitted: false,
-        hasSubmittedFeedback: false,
-        hasRated: false,
-        canSubmitFeedback: mockRide.status === 'completed',
-        userFeedback: null,
-        stopsTimeline: [
-          { id: 'stop_1', name: mockRide.origin, sequence: 1, type: 'START', time: mockRide.departureTime },
-          { id: 'stop_2', name: mockRide.destination, sequence: 2, type: 'END', time: '09:15 AM' },
-        ],
-      };
-    }
     throw new ApiError(404, 'Ride not found');
   }
 
@@ -1189,20 +1128,8 @@ export const getRideDetails = async (rideId, currentUserId = null) => {
     time: s.estimatedArrivalAt ? new Date(s.estimatedArrivalAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : null,
   }));
 
-  const enriched = enrichRideWithUserBooking(formatted, ride.bookings, currentUserId);
-
-  // Check if current user has already submitted feedback / rating for this ride
-  let existingRating = null;
-  if (currentUserId) {
-    try {
-      existingRating = await prisma.rating.findFirst({
-        where: {
-          rideId: ride.id,
-          fromUserId: currentUserId,
-        },
-      });
-    } catch (e) {}
-  }
+  // Passenger names/phones are for the driver only.
+  const enriched = redactRideForViewer(enrichRideWithUserBooking(formatted, ride.bookings, currentUserId), ride, currentUserId);
 
   let feedbackText = existingRating?.comment || '';
   let feedbackTags = [];
@@ -1258,20 +1185,6 @@ export const requestSeatOnRide = async (
     notes,
   } = {}
 ) => {
-  // 1. Check if mock commuter preview ride
-  const mockRide = defaultMockRides.find((r) => r.id === rideId);
-  if (mockRide) {
-    const totalFare = Number(mockRide.pricePerSeat || 45.0) * seats;
-    return {
-      bookingId: `booking_mock_${Date.now()}`,
-      rideId: mockRide.id,
-      status: 'pending',
-      seatsBooked: seats,
-      totalFare,
-      message: 'Seat request sent to rider.',
-    };
-  }
-
   // 2. Check if explicit stranger trip
   if (rideId && rideId.startsWith('stranger_')) {
     try {
@@ -1282,7 +1195,14 @@ export const requestSeatOnRide = async (
     }
   }
 
-  return await prisma.$transaction(async (tx) => {
+  // Push notifications / socket events are sent only after the booking commits,
+  // so a slow FCM call cannot hold the ride row lock or announce a rolled-back request.
+  const afterCommit = [];
+  const result = await prisma.$transaction(async (tx) => {
+    // Serialise seat requests per ride (two taps / two devices / two passengers
+    // racing for the last seat): the second request waits for the first to commit.
+    await tx.$queryRaw`SELECT id FROM rides WHERE id = ${rideId} FOR UPDATE`;
+
     const ride = await tx.ride.findUnique({
       where: { id: rideId },
       include: { pricing: true, driver: true },
@@ -1311,8 +1231,20 @@ export const requestSeatOnRide = async (
       };
     }
 
+    if (!['PUBLISHED', 'FULL'].includes(ride.status)) {
+      throw new ApiError(400, 'This ride is no longer accepting seat requests.', [], '', 'RIDE_NOT_BOOKABLE');
+    }
+    if (ride.departureAt && new Date(ride.departureAt).getTime() < Date.now() - 10 * 60 * 1000) {
+      throw new ApiError(400, 'This ride has already departed.', [], '', 'RIDE_DEPARTED');
+    }
     if (ride.availableSeats < seats) {
       throw new ApiError(400, `Not enough seats available. Only ${ride.availableSeats} remaining.`);
+    }
+    if (ride.womenOnly) {
+      const me = await tx.user.findUnique({ where: { id: passengerUserId }, select: { gender: true } });
+      if (me?.gender !== 'FEMALE') {
+        throw new ApiError(400, 'This ride is for women passengers only.', [], '', 'WOMEN_ONLY_RIDE');
+      }
     }
 
     // Check for an existing active booking before creating any stops; a repeat
@@ -1434,15 +1366,18 @@ export const requestSeatOnRide = async (
       },
     });
 
-    // If auto-accepted, decrement available seats atomically
+    // If auto-accepted, take the seats with a conditional update (never below zero)
     if (ride.autoAccept) {
-      await tx.ride.update({
-        where: { id: rideId },
-        data: {
-          availableSeats: { decrement: seats },
-          ...(ride.availableSeats - seats === 0 ? { status: 'FULL' } : {}),
-        },
+      const taken = await tx.ride.updateMany({
+        where: { id: rideId, availableSeats: { gte: seats } },
+        data: { availableSeats: { decrement: seats } },
       });
+      if (taken.count === 0) {
+        throw new ApiError(409, 'Not enough seats remaining on this ride.', [], '', 'SEATS_UNAVAILABLE');
+      }
+      if (ride.availableSeats - seats === 0) {
+        await tx.ride.update({ where: { id: rideId }, data: { status: 'FULL' } });
+      }
     }
 
     // Fetch passenger info for rich notification & real-time badge update
@@ -1470,6 +1405,7 @@ export const requestSeatOnRide = async (
     const resolvedDropoffLat = Number(resolvedDropoffStop?.latitude ?? ride.endLat);
     const resolvedDropoffLng = Number(resolvedDropoffStop?.longitude ?? ride.endLng);
 
+    afterCommit.push(async () => {
     if (hostUserId) {
       // 1. Dispatch rich in-app notification & push alert to Host
       try {
@@ -1553,6 +1489,7 @@ export const requestSeatOnRide = async (
         console.warn('⚠️ Passenger notification failed:', notifErr.message);
       }
     }
+    });
 
     return {
       bookingId: booking.id,
@@ -1563,6 +1500,11 @@ export const requestSeatOnRide = async (
       message: ride.autoAccept ? 'Seat confirmed automatically!' : 'Seat request sent to rider.',
     };
   });
+
+  for (const task of afterCommit) {
+    await task().catch((err) => console.warn('⚠️ Post-booking notification failed:', err.message));
+  }
+  return result;
 };
 
 /**
@@ -1574,12 +1516,10 @@ export const requestSeatOnRide = async (
  * - Requested: active passenger bookings
  */
 export const getUserMyRides = async (userId, query = {}) => {
-  const driver = await prisma.driverProfile.findUnique({
-    where: { userId },
-  });
-
   const search = (query.search || query.q || '').trim().toLowerCase();
   const tabFilter = (query.type || query.tab || query.filter || '').trim().toLowerCase();
+  // History grows forever; return the most recent N (default 100, max 200).
+  const historyLimit = Math.min(200, Math.max(1, parseInt(query.limit, 10) || 100));
 
   // Role filtering support (via query: role=host/guest, activeRole=host/guest, isHost=true/false)
   const rawRole = (query.role || query.activeRole || query.userRole || query.mode || '').trim().toLowerCase();
@@ -1596,95 +1536,109 @@ export const getUserMyRides = async (userId, query = {}) => {
     query.isHost === false ||
     query.isHost === 'false';
 
+  const knownTabs = ['history', 'recurring', 'offered', 'requested'];
+  const wants = (tab) => !knownTabs.includes(tabFilter) || tabFilter === tab;
+
+  // Only the fields formatRideForFlutter reads (never the driver's passwordHash/phone).
+  const driverSelect = {
+    select: {
+      id: true, userId: true, averageRating: true, totalRidesOffered: true, verificationStatus: true,
+      user: { select: { id: true, displayName: true, avatarUrl: true } },
+    },
+  };
+  const vehicleSelect = { select: { vehicleType: true, make: true, model: true, registrationNumber: true, color: true } };
+  const hostBookingsInclude = {
+    include: {
+      passenger: { select: { id: true, displayName: true, phone: true, avatarUrl: true } },
+    },
+    orderBy: { createdAt: 'desc' },
+  };
+  const toHostRequests = (r) => r.bookings.map((b) => ({
+    bookingId: b.id,
+    passengerId: b.passenger.id,
+    passengerName: b.passenger.displayName,
+    passengerPhone: b.passenger.phone,
+    passengerAvatar: b.passenger.avatarUrl,
+    seatsRequested: b.seatsRequested,
+    status: b.status.toLowerCase(),
+    totalFare: Number(b.totalCostContribution || 0),
+    requestedAt: b.requestedAt || b.createdAt,
+  }));
+  const depMs = (d) => {
+    const t = d ? new Date(d).getTime() : NaN;
+    return Number.isFinite(t) ? t : 0;
+  };
+
+  const loadStrangerHostTrips = async () => {
+    try {
+      const mod = await import('../stranger/stranger.service.js');
+      return { mod, trips: mod.getStrangerTripsByHost(userId) };
+    } catch (err) {
+      return { mod: null, trips: [] };
+    }
+  };
+
+  const [driver, strangerHost] = await Promise.all([
+    prisma.driverProfile.findUnique({ where: { userId }, select: { id: true } }),
+    wants('history') || wants('offered') ? loadStrangerHostTrips() : Promise.resolve({ mod: null, trips: [] }),
+  ]);
+
   // ----------------------------------------------------
   // 1. History: Completed & Cancelled trips (Driver + Passenger)
   // ----------------------------------------------------
-  const history = [];
-
-  // 1a. Hosted rides that are COMPLETED, CANCELLED, or EXPIRED (Host perspective)
-  if (driver && !filterGuestOnly) {
-    const hostedHistory = await prisma.ride.findMany({
-      where: {
-        driverId: driver.id,
-        OR: [
-          { status: { in: ['COMPLETED', 'CANCELLED'] } },
-          { departureAt: { lt: new Date() } },
-        ],
-      },
-      include: {
-        vehicle: true,
-        pricing: true,
-        driver: { include: { user: true } },
-        bookings: {
-          include: {
-            passenger: {
-              select: { id: true, displayName: true, phone: true, avatarUrl: true },
+  const buildHistory = async () => {
+    const [hostedHistory, passengerHistoryBookings] = await Promise.all([
+      // 1a. Hosted rides that are COMPLETED, CANCELLED, or past departure (Host perspective)
+      driver && !filterGuestOnly
+        ? prisma.ride.findMany({
+            where: {
+              driverId: driver.id,
+              OR: [
+                { status: { in: ['COMPLETED', 'CANCELLED'] } },
+                { departureAt: { lt: new Date() } },
+              ],
             },
-          },
-          orderBy: { createdAt: 'desc' },
-        },
-      },
-      orderBy: { departureAt: 'desc' },
-    });
+            include: { vehicle: vehicleSelect, pricing: true, driver: driverSelect, bookings: hostBookingsInclude },
+            orderBy: { departureAt: 'desc' },
+            take: historyLimit,
+          })
+        : [],
+      // 1b. Passenger bookings that are COMPLETED or CANCELLED or REJECTED (Guest perspective)
+      !filterHostOnly
+        ? prisma.booking.findMany({
+            where: {
+              passengerId: userId,
+              ride: { driver: { userId: { not: userId } } },
+              OR: [
+                { status: { in: ['COMPLETED', 'CANCELLED', 'REJECTED'] } },
+                { ride: { status: { in: ['COMPLETED', 'CANCELLED'] } } },
+              ],
+            },
+            include: {
+              ride: { include: { driver: driverSelect, vehicle: vehicleSelect, pricing: true, stops: true } },
+            },
+            orderBy: { createdAt: 'desc' },
+            take: historyLimit,
+          })
+        : [],
+    ]);
 
+    const history = [];
+    const seen = new Set();
     for (const r of hostedHistory) {
       const formatted = formatRideForFlutter(r);
       // If within 24 hours of departure and had 0 bookings, it still belongs in Offered, not History
-      if (formatted.status === 'available') {
-        continue;
-      }
+      if (formatted.status === 'available') continue;
       formatted.isHost = true;
       formatted.cancellationReason = r.cancellationReason || (formatted.status === 'cancelled' ? 'Trip cancelled' : null);
-      formatted.passengerRequests = r.bookings.map((b) => ({
-        bookingId: b.id,
-        passengerId: b.passenger.id,
-        passengerName: b.passenger.displayName,
-        passengerPhone: b.passenger.phone,
-        passengerAvatar: b.passenger.avatarUrl,
-        seatsRequested: b.seatsRequested,
-        status: b.status.toLowerCase(),
-        totalFare: Number(b.totalCostContribution || 0),
-        requestedAt: b.requestedAt || b.createdAt,
-      }));
-      history.push(formatted);
+      formatted.passengerRequests = toHostRequests(r);
+      seen.add(r.id);
+      history.push({ item: formatted, at: depMs(r.departureAt) });
     }
-  }
-
-  // 1b. Passenger bookings that are COMPLETED or CANCELLED or REJECTED (Guest perspective)
-  if (!filterHostOnly) {
-    const passengerHistoryBookings = await prisma.booking.findMany({
-      where: {
-        passengerId: userId,
-        // Exclude bookings where the user was the host/driver of the ride
-        ride: {
-          driver: {
-            userId: { not: userId },
-          },
-        },
-        OR: [
-          { status: { in: ['COMPLETED', 'CANCELLED', 'REJECTED'] } },
-          { ride: { status: { in: ['COMPLETED', 'CANCELLED'] } } },
-        ],
-      },
-      include: {
-        ride: {
-          include: {
-            driver: { include: { user: true } },
-            vehicle: true,
-            pricing: true,
-            stops: true,
-          },
-        },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
 
     for (const b of passengerHistoryBookings) {
       if (!b.ride) continue;
-      // Safety deduplication: if the user is the driver or ride already present in history, do not duplicate
-      if (b.ride.driver?.userId === userId || history.some((h) => h.id === b.ride.id)) {
-        continue;
-      }
+      if (b.ride.driver?.userId === userId || seen.has(b.ride.id)) continue;
       const formatted = formatRideForFlutter(b.ride);
       formatted.bookingId = b.id;
       formatted.seatsBooked = b.seatsRequested;
@@ -1693,43 +1647,40 @@ export const getUserMyRides = async (userId, query = {}) => {
       const isCancelled = b.status === 'CANCELLED' || b.status === 'REJECTED' || b.ride.status === 'CANCELLED';
       formatted.status = isCancelled ? 'cancelled' : 'completed';
       formatted.cancellationReason = b.ride.cancellationReason || (isCancelled ? 'Trip cancelled' : null);
-      history.push(formatted);
+      seen.add(b.ride.id);
+      history.push({ item: formatted, at: depMs(b.ride.departureAt) });
     }
-  }
 
-  // Include past / cancelled / expired Stranger Trips in History
-  try {
-    const { getStrangerTripsByHost, formatStrangerTripForOffered, isDateTimePast } = await import('../stranger/stranger.service.js');
-    const hostStrangerTrips = getStrangerTripsByHost(userId);
-    for (const st of hostStrangerTrips) {
-      if (isDateTimePast(st.date, st.time) || st.status === 'CANCELLED' || st.status === 'COMPLETED' || st.status === 'EXPIRED') {
-        if (!history.some((h) => h.id === st.id)) {
-          history.push(formatStrangerTripForOffered(st));
+    // Past / cancelled / expired Stranger Trips
+    const { mod, trips } = strangerHost;
+    if (mod) {
+      for (const st of trips) {
+        if (mod.isDateTimePast(st.date, st.time) || ['CANCELLED', 'COMPLETED', 'EXPIRED'].includes(st.status)) {
+          if (!seen.has(st.id)) {
+            seen.add(st.id);
+            history.push({ item: mod.formatStrangerTripForOffered(st), at: depMs(st.departureAt || st.date) });
+          }
         }
       }
     }
-  } catch (err) {}
 
-  // Sort all history by departure date descending
-  history.sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
+    // Newest first, by the real departure time (the display "date" is "Today"/"Mar 5").
+    history.sort((a, b) => b.at - a.at);
+    return history.map((h) => h.item);
+  };
 
   // ----------------------------------------------------
   // 2. Recurring: Active Recurring Routes
   // ----------------------------------------------------
-  let recurring = [];
-  if (driver) {
+  const buildRecurring = async () => {
+    if (!driver) return [];
     const recurringRides = await prisma.recurringRide.findMany({
-      where: {
-        driverId: driver.id,
-        isActive: true,
-      },
-      include: {
-        vehicle: true,
-      },
+      where: { driverId: driver.id, isActive: true },
+      include: { vehicle: vehicleSelect },
       orderBy: { createdAt: 'desc' },
     });
 
-    recurring = recurringRides.map((rec) => {
+    return recurringRides.map((rec) => {
       let days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
       try {
         if (rec.daysOfWeek) {
@@ -1757,114 +1708,88 @@ export const getUserMyRides = async (userId, query = {}) => {
         createdAt: rec.createdAt,
       };
     });
-  }
+  };
 
   // ----------------------------------------------------
   // 3. Offered: Active Host Offered Rides (Upcoming only, not expired)
   // ----------------------------------------------------
-  const offered = [];
-  if (driver) {
-    const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
-    const activeOfferedRides = await prisma.ride.findMany({
-      where: {
-        driverId: driver.id,
-        status: { in: ['PUBLISHED', 'IN_PROGRESS', 'FULL'] },
-        departureAt: { gte: twentyFourHoursAgo },
-      },
-      include: {
-        vehicle: true,
-        pricing: true,
-        driver: { include: { user: true } },
-        bookings: {
-          include: {
-            passenger: {
-              select: { id: true, displayName: true, phone: true, avatarUrl: true },
-            },
-          },
-          orderBy: { createdAt: 'desc' },
+  const buildOffered = async () => {
+    const offered = [];
+    if (driver) {
+      const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+      const activeOfferedRides = await prisma.ride.findMany({
+        where: {
+          driverId: driver.id,
+          status: { in: ['PUBLISHED', 'IN_PROGRESS', 'FULL'] },
+          departureAt: { gte: twentyFourHoursAgo },
         },
-      },
-      orderBy: { departureAt: 'asc' },
-    });
+        include: { vehicle: vehicleSelect, pricing: true, driver: driverSelect, bookings: hostBookingsInclude },
+        orderBy: { departureAt: 'asc' },
+      });
 
-    for (const r of activeOfferedRides) {
-      const formatted = formatRideForFlutter(r);
-      // Completed, cancelled, or expired rides belong in History, not Offered
-      if (formatted.status === 'expired' || formatted.status === 'completed' || formatted.status === 'cancelled') {
-        continue;
-      }
-      formatted.isHost = true;
-      formatted.passengerRequests = r.bookings.map((b) => ({
-        bookingId: b.id,
-        passengerId: b.passenger.id,
-        passengerName: b.passenger.displayName,
-        passengerPhone: b.passenger.phone,
-        passengerAvatar: b.passenger.avatarUrl,
-        seatsRequested: b.seatsRequested,
-        status: b.status.toLowerCase(),
-        totalFare: Number(b.totalCostContribution || 0),
-        requestedAt: b.requestedAt || b.createdAt,
-      }));
-      offered.push(formatted);
-    }
-  }
-
-  // Include Stranger Trips posted by this host (Active / within 24h)
-  try {
-    const { getStrangerTripsByHost, formatStrangerTripForOffered } = await import('../stranger/stranger.service.js');
-    const hostStrangerTrips = getStrangerTripsByHost(userId);
-    for (const st of hostStrangerTrips) {
-      const formatted = formatStrangerTripForOffered(st);
-      if (formatted.status === 'expired' || formatted.status === 'cancelled' || formatted.status === 'completed') {
-        continue;
-      }
-      if (!offered.some((o) => o.id === st.id)) {
+      for (const r of activeOfferedRides) {
+        const formatted = formatRideForFlutter(r);
+        // Completed, cancelled, or expired rides belong in History, not Offered
+        if (formatted.status === 'expired' || formatted.status === 'completed' || formatted.status === 'cancelled') continue;
+        formatted.isHost = true;
+        formatted.passengerRequests = toHostRequests(r);
         offered.push(formatted);
       }
     }
-  } catch (err) {}
+
+    // Stranger Trips posted by this host (Active / within 24h)
+    const { mod, trips } = strangerHost;
+    if (mod) {
+      for (const st of trips) {
+        const formatted = mod.formatStrangerTripForOffered(st);
+        if (formatted.status === 'expired' || formatted.status === 'cancelled' || formatted.status === 'completed') continue;
+        if (!offered.some((o) => o.id === st.id)) offered.push(formatted);
+      }
+    }
+    return offered;
+  };
 
   // ----------------------------------------------------
   // 4. Requested: Active Passenger Bookings (Upcoming only)
   // ----------------------------------------------------
-  const requested = [];
-  const activeBookings = await prisma.booking.findMany({
-    where: {
-      passengerId: userId,
-      status: { in: ['PENDING', 'ACCEPTED'] },
-      ride: {
-        status: { in: ['PUBLISHED', 'IN_PROGRESS', 'FULL'] },
-        departureAt: { gte: new Date() },
-        driver: {
-          userId: { not: userId },
+  const buildRequested = async () => {
+    const activeBookings = await prisma.booking.findMany({
+      where: {
+        passengerId: userId,
+        status: { in: ['PENDING', 'ACCEPTED'] },
+        ride: {
+          status: { in: ['PUBLISHED', 'IN_PROGRESS', 'FULL'] },
+          departureAt: { gte: new Date() },
+          driver: { userId: { not: userId } },
         },
       },
-    },
-    include: {
-      ride: {
-        include: {
-          driver: { include: { user: true } },
-          vehicle: true,
-          pricing: true,
-          stops: true,
-        },
+      include: {
+        ride: { include: { driver: driverSelect, vehicle: vehicleSelect, pricing: true, stops: true } },
       },
-    },
-    orderBy: { createdAt: 'desc' },
-  });
+      orderBy: { createdAt: 'desc' },
+    });
 
-  for (const b of activeBookings) {
-    if (!b.ride || b.ride.driver?.userId === userId) continue;
-    const formatted = formatRideForFlutter(b.ride);
-    if (formatted.isExpired || formatted.status === 'expired') {
-      continue;
+    const requested = [];
+    for (const b of activeBookings) {
+      if (!b.ride || b.ride.driver?.userId === userId) continue;
+      const formatted = formatRideForFlutter(b.ride);
+      if (formatted.isExpired || formatted.status === 'expired') continue;
+      formatted.bookingId = b.id;
+      formatted.seatsBooked = b.seatsRequested;
+      formatted.bookingStatus = b.status.toLowerCase();
+      formatted.isHost = false;
+      requested.push(formatted);
     }
-    formatted.bookingId = b.id;
-    formatted.seatsBooked = b.seatsRequested;
-    formatted.bookingStatus = b.status.toLowerCase();
-    formatted.isHost = false;
-    requested.push(formatted);
-  }
+    return requested;
+  };
+
+  // Only build what the client asked for; independent tabs load in parallel.
+  const [history, recurring, offered, requested] = await Promise.all([
+    wants('history') ? buildHistory() : [],
+    wants('recurring') ? buildRecurring() : [],
+    wants('offered') ? buildOffered() : [],
+    wants('requested') ? buildRequested() : [],
+  ]);
 
   // Apply optional search filter
   const applySearch = (list) => {
@@ -1913,17 +1838,19 @@ export const getActiveRideTracking = async (userId, rideId) => {
 
   // Auto-resolve if rideId is not passed or is 'active' / 'current'
   if (!targetRideId || targetRideId === 'active' || targetRideId === 'current') {
-    const driver = await prisma.driverProfile.findUnique({ where: { userId } });
-
     // 1. Prefer genuinely IN_PROGRESS rides first (passenger or driver)
-    const inProgressBooking = await prisma.booking.findFirst({
-      where: {
-        passengerId: userId,
-        status: { in: ['ACCEPTED', 'COMPLETED'] },
-        ride: { status: 'IN_PROGRESS' },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
+    const [driver, inProgressBooking] = await Promise.all([
+      prisma.driverProfile.findUnique({ where: { userId }, select: { id: true } }),
+      prisma.booking.findFirst({
+        where: {
+          passengerId: userId,
+          status: { in: ['ACCEPTED', 'COMPLETED'] },
+          ride: { status: 'IN_PROGRESS' },
+        },
+        orderBy: { createdAt: 'desc' },
+        select: { rideId: true },
+      }),
+    ]);
 
     if (inProgressBooking) {
       targetRideId = inProgressBooking.rideId;
@@ -1988,6 +1915,15 @@ export const getActiveRideTracking = async (userId, rideId) => {
   });
 
   if (!ride) {
+    throw new ApiError(404, 'Active ride not found');
+  }
+
+  // Live tracking exposes phones and pickup points: only the driver and
+  // confirmed passengers of this ride may see it.
+  const isRideMember =
+    ride.driver?.userId === userId ||
+    (ride.bookings || []).some((b) => b.passengerId === userId && ['ACCEPTED', 'COMPLETED'].includes(b.status));
+  if (!isRideMember) {
     throw new ApiError(404, 'Active ride not found');
   }
 
@@ -2287,14 +2223,32 @@ export const submitRideFeedback = async (userId, rideId, data) => {
   let targetToUserId = data.toUserId || null;
   const ride = await prisma.ride.findUnique({
     where: { id: rideId },
-    include: {
-      driver: { include: { user: true } },
-      bookings: { include: { passenger: true } },
+    select: {
+      status: true,
+      driver: { select: { userId: true } },
+      bookings: { select: { passengerId: true, status: true } },
     },
   });
 
   if (!ride) {
     throw new ApiError(404, 'Ride not found');
+  }
+
+  // Only people who were actually on this ride can rate, and only after the trip.
+  const driverUserId = ride.driver?.userId;
+  const confirmedPassengers = (ride.bookings || []).filter((b) => ['ACCEPTED', 'COMPLETED'].includes(b.status));
+  const myBooking = confirmedPassengers.find((b) => b.passengerId === userId);
+  const isDriver = driverUserId === userId;
+  if (!isDriver && !myBooking) {
+    throw new ApiError(400, 'Only the driver and passengers of this ride can leave feedback.', [], '', 'NOT_RIDE_MEMBER');
+  }
+  const tripDone = ride.status === 'COMPLETED' || (myBooking && myBooking.status === 'COMPLETED');
+  if (!tripDone) {
+    throw new ApiError(400, 'Feedback can be submitted once the trip is completed.', [], '', 'TRIP_NOT_COMPLETED');
+  }
+  const participantIds = new Set([driverUserId, ...confirmedPassengers.map((b) => b.passengerId)].filter(Boolean));
+  if (targetToUserId && (targetToUserId === userId || !participantIds.has(targetToUserId))) {
+    throw new ApiError(400, 'You can only rate someone who was on this ride with you.', [], '', 'INVALID_RATING_TARGET');
   }
 
   // Resolve target recipient user ID to a valid user in the users table
@@ -2311,9 +2265,8 @@ export const submitRideFeedback = async (userId, rideId, data) => {
     }
   }
 
-  // Fallback to avoid foreign key failure
-  if (!targetToUserId) {
-    targetToUserId = userId;
+  if (!targetToUserId || targetToUserId === userId) {
+    throw new ApiError(400, 'There is nobody on this ride to rate.', [], '', 'INVALID_RATING_TARGET');
   }
 
   // Store tags with comment if tags are provided
@@ -2334,23 +2287,16 @@ export const submitRideFeedback = async (userId, rideId, data) => {
 
   // Update recipient's driver average rating if recipient is a driver
   try {
-    const driverProfile = await prisma.driverProfile.findUnique({
-      where: { userId: targetToUserId },
-    });
+    const [driverProfile, agg] = await Promise.all([
+      prisma.driverProfile.findUnique({ where: { userId: targetToUserId }, select: { id: true } }),
+      prisma.rating.aggregate({ where: { toUserId: targetToUserId }, _avg: { rating: true } }),
+    ]);
 
-    if (driverProfile) {
-      const allRatings = await prisma.rating.findMany({
-        where: { toUserId: targetToUserId },
-        select: { rating: true },
+    if (driverProfile && agg._avg.rating != null) {
+      await prisma.driverProfile.update({
+        where: { id: driverProfile.id },
+        data: { averageRating: Number(agg._avg.rating.toFixed(2)) },
       });
-
-      if (allRatings.length > 0) {
-        const avg = allRatings.reduce((sum, r) => sum + r.rating, 0) / allRatings.length;
-        await prisma.driverProfile.update({
-          where: { id: driverProfile.id },
-          data: { averageRating: Number(avg.toFixed(2)) },
-        });
-      }
     }
   } catch (err) {
     // Non-fatal if rating aggregation fails

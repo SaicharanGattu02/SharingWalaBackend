@@ -11,7 +11,7 @@ setInterval(() => {
   const cutoff = Date.now() - 12 * 60 * 60 * 1000;
   for (const [tripId, state] of liveTripsState.entries()) {
     const updatedMs = state?.updatedAt ? new Date(state.updatedAt).getTime() : 0;
-    if (updatedMs && updatedMs < cutoff) {
+    if (!updatedMs || updatedMs < cutoff) {
       liveTripsState.delete(tripId);
     }
   }
@@ -257,7 +257,9 @@ export const registerTripSocketHandlers = (io, socket) => {
     }
   });
 
-  // 6. Passenger Status Change (Picked Up / Dropped Off)
+  // 6. Passenger Status Change (Picked Up / Dropped Off / No-show)
+  // Goes through the same service code as the REST endpoints, so the booking
+  // state guards, atomic seat updates and passenger notifications are identical.
   socket.on('trip:passenger_status', async (data) => {
     try {
       const tripId = data?.tripId || data?.rideId;
@@ -266,120 +268,50 @@ export const registerTripSocketHandlers = (io, socket) => {
       if (!tripId || !bookingId || !rawStatus) return;
       if (!(await isDriverOf(socket, tripId))) return;
 
+      const booking = await prisma.booking.findFirst({
+        where: { id: bookingId, rideId: tripId },
+        select: { id: true },
+      });
+      if (!booking) return;
+
       const isPickedUp = ['PICKED_UP', 'ONBOARD', 'PICKUP'].includes(rawStatus);
       const isDroppedOff = ['DROPPED_OFF', 'DROPOFF', 'DROP', 'COMPLETED', 'COMPLETE'].includes(rawStatus);
-      const isNoShow = rawStatus === 'NO_SHOW';
-      if (!isPickedUp && !isDroppedOff && !isNoShow) return;
+      const rider = await import('./rider.service.js');
 
-      const normalizedStatus = isPickedUp ? 'PICKED_UP' : isDroppedOff ? 'DROPPED_OFF' : 'NO_SHOW';
-      let targetPassengerId = data?.passengerId || null;
-
-      // Update Booking status & [ONBOARD] note in database so REST and Socket stay in sync
-      try {
-        const booking = await prisma.booking.findFirst({
-          where: { id: bookingId, rideId: tripId },
-          select: { passengerId: true, status: true, passengerNotes: true, acceptedAt: true, completedAt: true },
-        });
-        if (!booking) return;
-        targetPassengerId = booking.passengerId;
-
-        const alreadyOnboard = (booking.passengerNotes || '').includes('[ONBOARD]');
-        const alreadyCompleted = booking.status === 'COMPLETED';
-        const cleanNotes = (booking.passengerNotes || '').replace(/\[ONBOARD\]/g, '').trim();
-        const updateData = {};
-
-        if (isPickedUp) {
-          updateData.status = 'ACCEPTED';
-          updateData.acceptedAt = booking.acceptedAt || new Date();
-          updateData.passengerNotes = `${cleanNotes} [ONBOARD]`.trim();
-        } else if (isDroppedOff) {
-          updateData.status = 'COMPLETED';
-          updateData.completedAt = booking.completedAt || new Date();
-          updateData.passengerNotes = cleanNotes;
-        } else if (isNoShow) {
-          updateData.status = 'NO_SHOW';
-          updateData.passengerNotes = cleanNotes;
-        }
-
-        await prisma.booking.update({
-          where: { id: bookingId },
-          data: updateData,
-        });
-
-        let remainingPassengersCount = null;
-        let allPassengersDroppedOff = false;
-        if (isDroppedOff) {
-          remainingPassengersCount = await prisma.booking.count({
-            where: { rideId: tripId, status: 'ACCEPTED' },
-          });
-          allPassengersDroppedOff = remainingPassengersCount === 0;
-        }
-
-        const payload = {
-          tripId,
-          rideId: tripId,
-          bookingId,
-          passengerId: targetPassengerId,
-          status: normalizedStatus,
-          isPickedUp: isPickedUp || isDroppedOff,
-          isOnboard: isPickedUp,
-          isDroppedOff,
-          isCompleted: isDroppedOff,
-          canSubmitFeedback: isDroppedOff,
-          shouldNavigateToRating: isDroppedOff,
-          ...(remainingPassengersCount !== null
-            ? { remainingPassengersCount, allPassengersDroppedOff }
-            : {}),
-          updatedAt: new Date().toISOString(),
-        };
-
-        io.to(`trip:${tripId}`).emit('trip:passenger_updated', payload);
-        if (targetPassengerId) {
-          io.to(`user:${targetPassengerId}`).emit('trip:passenger_updated', payload);
-          if (isDroppedOff) {
-            io.to(`user:${targetPassengerId}`).emit('trip:completed', {
-              tripId,
-              rideId: tripId,
-              bookingId,
-              passengerId: targetPassengerId,
-              status: 'COMPLETED',
-              reason: 'PASSENGER_DROPPED_OFF',
-              shouldNavigateToRating: true,
-              canSubmitFeedback: true,
-              timestamp: new Date().toISOString(),
-            });
-          }
-        }
+      if (isPickedUp || isDroppedOff) {
+        // respondToPassengerRequest emits trip:passenger_updated / trip:completed itself.
+        await rider.respondToPassengerRequest(userId, bookingId, isPickedUp ? 'ONBOARD' : 'DROPOFF');
         return;
-      } catch (dbErr) {
-        console.warn('[TripSocket] DB update error for booking passenger status:', dbErr.message);
       }
 
-      const fallbackPayload = {
-        tripId,
-        rideId: tripId,
-        bookingId,
-        passengerId: targetPassengerId,
-        status: normalizedStatus,
-        isPickedUp: isPickedUp || isDroppedOff,
-        isOnboard: isPickedUp,
-        isDroppedOff,
-        isCompleted: isDroppedOff,
-        canSubmitFeedback: isDroppedOff,
-        shouldNavigateToRating: isDroppedOff,
-        updatedAt: new Date().toISOString(),
-      };
-
-      io.to(`trip:${tripId}`).emit('trip:passenger_updated', fallbackPayload);
-      if (targetPassengerId) {
-        io.to(`user:${targetPassengerId}`).emit('trip:passenger_updated', fallbackPayload);
+      if (rawStatus === 'NO_SHOW') {
+        const updated = await prisma.$transaction(async (tx) => {
+          const b = await tx.booking.findUnique({ where: { id: bookingId }, select: { status: true, seatsRequested: true, passengerId: true, passengerNotes: true } });
+          if (!b || !['PENDING', 'ACCEPTED'].includes(b.status)) return null;
+          await rider.transitionBooking(tx, bookingId, [b.status], {
+            status: 'NO_SHOW',
+            passengerNotes: (b.passengerNotes || '').replace(/\[ONBOARD\]/g, '').trim(),
+          });
+          if (b.status === 'ACCEPTED') await rider.releaseSeats(tx, tripId, b.seatsRequested);
+          return b;
+        });
+        if (!updated) return;
+        const payload = {
+          tripId, rideId: tripId, bookingId, passengerId: updated.passengerId, status: 'NO_SHOW',
+          isPickedUp: false, isOnboard: false, isDroppedOff: false, isCompleted: false,
+          canSubmitFeedback: false, shouldNavigateToRating: false, updatedAt: new Date().toISOString(),
+        };
+        io.to(`trip:${tripId}`).emit('trip:passenger_updated', payload);
+        io.to(`user:${updated.passengerId}`).emit('trip:passenger_updated', payload);
       }
     } catch (err) {
+      socket.emit('trip:error', { event: 'trip:passenger_status', message: err.statusCode ? err.message : 'Could not update passenger status' });
       console.warn('[TripSocket] Error handling passenger status:', err.message);
     }
   });
 
   // 7. Overall Trip Status Change (Started, Completed, Cancelled)
+  // Uses the REST service functions so status-transition rules apply here too.
   socket.on('trip:status_change', async (data) => {
     try {
       const tripId = data?.tripId || data?.rideId;
@@ -388,28 +320,18 @@ export const registerTripSocketHandlers = (io, socket) => {
       if (!['IN_PROGRESS', 'COMPLETED', 'CANCELLED'].includes(status)) return;
       if (!(await isDriverOf(socket, tripId))) return;
 
-      // Update Ride in DB
-      try {
-        await prisma.ride.update({
-          where: { id: tripId },
-          data: { status },
-        });
-      } catch (dbErr) {
-        console.warn('[TripSocket] DB update error for ride status:', dbErr.message);
-      }
+      const rider = await import('./rider.service.js');
+      // Each of these emits trip:status_changed / trip:completed to the room itself.
+      if (status === 'IN_PROGRESS') await rider.startTrip(userId, tripId);
+      else if (status === 'COMPLETED') await rider.completeTrip(userId, tripId);
+      else await rider.cancelOfferedRide(userId, tripId, 'Cancelled by rider');
 
-      const payload = {
-        tripId,
-        status,
-        timestamp: new Date().toISOString(),
-      };
-
-      io.to(`trip:${tripId}`).emit('trip:status_changed', payload);
-
+      io.to(`trip:${tripId}`).emit('trip:status_changed', { tripId, status, timestamp: new Date().toISOString() });
       if (status === 'COMPLETED' || status === 'CANCELLED') {
         liveTripsState.delete(tripId);
       }
     } catch (err) {
+      socket.emit('trip:error', { event: 'trip:status_change', message: err.statusCode ? err.message : 'Could not change trip status' });
       console.warn('[TripSocket] Error handling trip status change:', err.message);
     }
   });

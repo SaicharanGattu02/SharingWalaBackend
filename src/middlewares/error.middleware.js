@@ -1,22 +1,38 @@
 import { ApiError } from '../utils/apiError.js';
 import { env } from '../config/env.js';
 
+/** Stable machine-readable code for clients when the thrower did not set one. */
+const defaultCode = (status) =>
+  ({
+    400: 'BAD_REQUEST',
+    401: 'UNAUTHORIZED',
+    403: 'FORBIDDEN',
+    404: 'NOT_FOUND',
+    409: 'CONFLICT',
+    413: 'PAYLOAD_TOO_LARGE',
+    429: 'RATE_LIMITED',
+    503: 'SERVICE_UNAVAILABLE',
+  })[status] || (status >= 500 ? 'INTERNAL_ERROR' : 'ERROR');
+
 export const errorHandler = (err, req, res, next) => {
   let error = err;
+  let details;
 
   // Handle Zod Validation Errors
   if (err.name === 'ZodError') {
     const issues = err.issues || err.errors || [];
     const primaryMessage = issues[0]?.message || 'Validation failed';
-    error = new ApiError(400, primaryMessage);
+    error = new ApiError(400, primaryMessage, [], '', 'VALIDATION_ERROR');
+    details = issues.slice(0, 10).map((i) => ({ field: (i.path || []).join('.'), message: i.message }));
   }
 
   // Handle Prisma Known Request Errors
-  if (err.code && err.code.startsWith('P')) {
+  if (typeof err.code === 'string' && /^P[0-9]{4}$/.test(err.code)) {
     switch (err.code) {
       case 'P2002': {
         const fields = err.meta?.target ? ` (${Array.isArray(err.meta.target) ? err.meta.target.join(', ') : err.meta.target})` : '';
-        error = new ApiError(409, `Unique constraint violation: Duplicate value for field${fields}`);
+        // Column/index names are internal: only show them outside production.
+        error = new ApiError(409, env.isProduction ? 'This record already exists' : `Unique constraint violation: Duplicate value for field${fields}`, [], '', 'DUPLICATE');
         break;
       }
       case 'P2025':
@@ -24,6 +40,9 @@ export const errorHandler = (err, req, res, next) => {
         break;
       case 'P2003':
         error = new ApiError(400, 'Foreign key constraint failed');
+        break;
+      case 'P2034': // write conflict / deadlock: safe for the client to retry
+        error = new ApiError(409, 'This was changed by another request at the same time. Please try again.', [], '', 'CONCURRENT_UPDATE');
         break;
       default:
         error = new ApiError(
@@ -51,14 +70,26 @@ export const errorHandler = (err, req, res, next) => {
     error = new ApiError(statusCode, message, [], err.stack);
   }
 
+  const statusCode = Number.isInteger(error.statusCode) && error.statusCode >= 400 && error.statusCode < 600 ? error.statusCode : 500;
+  const code = error.code || defaultCode(statusCode);
+
+  // Server faults are logged (method + path only: no query string, body or headers,
+  // which can hold tokens, OTPs or personal data).
+  if (statusCode >= 500) {
+    console.error(`[Error] ${req.method} ${req.baseUrl || ''}${req.path} -> ${statusCode}: ${err.message}`, env.isProduction ? '' : err.stack);
+  }
+
+  // Existing fields (success, statusCode, message, code, data) are kept for the
+  // mobile/admin clients; `error` is the additive structured form.
   const response = {
     success: false,
-    statusCode: error.statusCode,
+    statusCode,
     message: error.message,
-    ...(error.code && { code: error.code }),
+    code,
     ...(error.data && { data: error.data }),
+    error: { code, ...(details && { details }) },
     ...(env.nodeEnv === 'development' && { stack: error.stack }),
   };
 
-  res.status(error.statusCode).json(response);
+  res.status(statusCode).json(response);
 };

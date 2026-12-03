@@ -1,4 +1,3 @@
-import { ApiError } from '../utils/apiError.js';
 
 export const validate = (schema) => (req, res, next) => {
   try {
@@ -23,11 +22,8 @@ export const validate = (schema) => (req, res, next) => {
     }
     next();
   } catch (error) {
-    if (error.name === 'ZodError') {
-      const issues = error.issues || error.errors || [];
-      const primaryMessage = issues[0]?.message || 'Validation Error';
-      return next(new ApiError(400, primaryMessage));
-    }
+    // ZodErrors go to the central error handler: same 400 + first-issue message
+    // as before, plus code VALIDATION_ERROR and per-field details.
     next(error);
   }
 };

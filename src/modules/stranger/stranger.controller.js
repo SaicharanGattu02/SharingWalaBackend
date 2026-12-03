@@ -5,13 +5,13 @@ import * as strangerService from './stranger.service.js';
 
 // --- Trips ---
 export const getTrips = asyncHandler(async (req, res) => {
-  const currentUserId = req.user?.id || req.query.userId;
+  const currentUserId = req.user?.id || null; // never trust a userId from the query string
   const trips = await strangerService.getStrangerTrips(req.query, currentUserId);
   res.status(200).json(new ApiResponse(200, trips, 'Stranger trips retrieved'));
 });
 
 export const getTripById = asyncHandler(async (req, res) => {
-  const currentUserId = req.user?.id || req.query.userId;
+  const currentUserId = req.user?.id || null; // never trust a userId from the query string
   const trip = await strangerService.getStrangerTripById(req.params.id, currentUserId);
   res.status(200).json(new ApiResponse(200, trip, 'Trip details retrieved'));
 });
@@ -69,13 +69,13 @@ export const rejectRequest = asyncHandler(async (req, res) => {
 
 // --- Meetups ---
 export const getMeetups = asyncHandler(async (req, res) => {
-  const currentUserId = req.user?.id || req.query.userId;
+  const currentUserId = req.user?.id || null; // never trust a userId from the query string
   const meetups = await strangerService.getStrangerMeetups(req.query, currentUserId);
   res.status(200).json(new ApiResponse(200, meetups, 'Stranger meetups retrieved'));
 });
 
 export const getMeetupById = asyncHandler(async (req, res) => {
-  const currentUserId = req.user?.id || req.query.userId;
+  const currentUserId = req.user?.id || null; // never trust a userId from the query string
   const meetup = await strangerService.getStrangerMeetupById(req.params.id, currentUserId);
   res.status(200).json(new ApiResponse(200, meetup, 'Meetup details retrieved'));
 });
@@ -92,35 +92,35 @@ export const rsvpMeetup = asyncHandler(async (req, res) => {
 
 // --- Plans ---
 export const getPlans = asyncHandler(async (req, res) => {
-  const currentUserId = req.user?.id || req.query.userId;
+  const currentUserId = req.user?.id || null; // never trust a userId from the query string
   const currentUserGender = req.user?.gender || req.query.gender;
   const plans = await strangerService.getStrangerPlans(req.query, currentUserId, currentUserGender);
   res.status(200).json(new ApiResponse(200, plans, 'Travel plans retrieved'));
 });
 
 export const getTrendingPlans = asyncHandler(async (req, res) => {
-  const currentUserId = req.user?.id || req.query.userId;
+  const currentUserId = req.user?.id || null; // never trust a userId from the query string
   const currentUserGender = req.user?.gender || req.query.gender;
   const plans = await strangerService.getTrendingPlans(req.query, currentUserId, currentUserGender);
   res.status(200).json(new ApiResponse(200, plans, 'Trending plans retrieved'));
 });
 
 export const getUpcomingPlans = asyncHandler(async (req, res) => {
-  const currentUserId = req.user?.id || req.query.userId;
+  const currentUserId = req.user?.id || null; // never trust a userId from the query string
   const currentUserGender = req.user?.gender || req.query.gender;
   const plans = await strangerService.getUpcomingPlans(req.query, currentUserId, currentUserGender);
   res.status(200).json(new ApiResponse(200, plans, 'Upcoming plans retrieved'));
 });
 
 export const getPlansByInterest = asyncHandler(async (req, res) => {
-  const currentUserId = req.user?.id || req.query.userId;
+  const currentUserId = req.user?.id || null; // never trust a userId from the query string
   const currentUserGender = req.user?.gender || req.query.gender;
   const result = await strangerService.getPlansByInterest(req.query, currentUserId, currentUserGender);
   res.status(200).json(new ApiResponse(200, result, 'Plans by interest retrieved'));
 });
 
 export const getPlanById = asyncHandler(async (req, res) => {
-  const currentUserId = req.user?.id || req.query.userId;
+  const currentUserId = req.user?.id || null; // never trust a userId from the query string
   const currentUserGender = req.user?.gender || req.query.gender;
   const plan = await strangerService.getStrangerPlanById(req.params.id, currentUserId, currentUserGender);
   res.status(200).json(new ApiResponse(200, plan, 'Plan details retrieved'));

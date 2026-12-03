@@ -16,9 +16,34 @@ export const authenticate = asyncHandler(async (req, res, next) => {
     throw new ApiError(401, 'Authentication required: No token provided');
   }
 
+  // Routers mounted twice on the same path (e.g. /user + /user/notifications)
+  // used to authenticate the same request twice; reuse the first result.
+  if (req.user && req.authToken === token) {
+    return next();
+  }
+
   const decoded = jwt.verify(token, env.jwt.secret);
 
-  const user = await withDbTimeout(
+  // Admin tokens and 2FA temp tokens carry no userId: they are not user sessions.
+  if (!decoded || typeof decoded.userId !== 'string' || decoded.action) {
+    throw new ApiError(401, 'Invalid token', [], '', 'INVALID_TOKEN');
+  }
+
+  // User row and device session are independent lookups: run them together.
+  const reqDeviceId = req.headers['x-device-id'] || req.headers['device-id'];
+  const cleanDeviceId = typeof reqDeviceId === 'string' ? reqDeviceId.trim() : '';
+  const devicePromise = cleanDeviceId
+    ? withDbTimeout(async () =>
+        // Active hardware device session (exclude FCM push tokens!)
+        prisma.userDevice.findFirst({
+          where: { userId: decoded.userId, appVersion: 'DEVICE_SESSION' },
+          orderBy: { lastActiveAt: 'desc' },
+          select: { deviceToken: true },
+        })
+      )
+    : Promise.resolve(null);
+
+  const [user, activeDevice] = await Promise.all([withDbTimeout(
     async () => {
       return await prisma.user.findUnique({
         where: { id: decoded.userId },
@@ -41,7 +66,7 @@ export const authenticate = asyncHandler(async (req, res, next) => {
         },
       });
     }
-  );
+  ), devicePromise]);
 
   if (!user) {
     throw new ApiError(401, 'Invalid token: User no longer exists');
@@ -58,22 +83,7 @@ export const authenticate = asyncHandler(async (req, res, next) => {
   }
 
   // Single Device Login Restriction Check
-  const reqDeviceId = req.headers['x-device-id'] || req.headers['device-id'];
-  if (reqDeviceId && typeof reqDeviceId === 'string' && reqDeviceId.trim().length > 0) {
-    const cleanDeviceId = reqDeviceId.trim();
-    const activeDevice = await withDbTimeout(
-      async () => {
-        // Query active hardware device session (exclude FCM push tokens!)
-        return await prisma.userDevice.findFirst({
-          where: {
-            userId: user.id,
-            appVersion: 'DEVICE_SESSION',
-          },
-          orderBy: { lastActiveAt: 'desc' },
-        });
-      }
-    );
-
+  if (cleanDeviceId) {
     // Only reject if an actual hardware device session exists and is different from current device
     if (
       activeDevice &&
@@ -97,6 +107,7 @@ export const authenticate = asyncHandler(async (req, res, next) => {
   user.roles = user.driverProfile ? ['USER', 'RIDER'] : ['USER'];
 
   req.user = user;
+  req.authToken = token;
   next();
 });
 

@@ -737,8 +737,8 @@ export const getStrangerTrips = async (
       structuredId: t.structuredId || t.id,
       aliases: t.aliases || [],
       availableSeats: t.availableSeats !== undefined ? t.availableSeats : t.totalSeats,
-      passengers,
-      passengerRequests,
+      passengers: isHost ? passengers : stripPhones(passengers),
+      passengerRequests: isHost ? passengerRequests : stripPhones(passengerRequests).filter((r) => r.passengerId === currentUserId),
       isHost,
       hasRequested: Boolean(userRequest),
       userRequestStatus: userRequest ? userRequest.status : (isConfirmed ? 'confirmed' : (wasRejected ? 'rejected' : 'none')),
@@ -748,6 +748,17 @@ export const getStrangerTrips = async (
       canRequest: !isHost && !userRequest && !isConfirmed && !wasRejected && (t.availableSeats > 0),
     };
   });
+};
+
+/** Removes phone numbers from people lists shown to anyone but the host. */
+const stripPhones = (list) =>
+  (Array.isArray(list) ? list : []).map(({ passengerPhone, phone, ...rest }) => rest);
+
+/** Trip as shown on public surfaces (reels): no requests, no phone numbers. */
+const publicTripView = (t) => {
+  if (!t) return null;
+  const { passengerRequests, rejectedRequests, passengers, ...rest } = t;
+  return { ...rest, passengers: stripPhones(passengers), passengerRequests: [] };
 };
 
 export const getStrangerTripById = async (id, currentUserId = null) => {
@@ -777,8 +788,8 @@ export const getStrangerTripById = async (id, currentUserId = null) => {
     structuredId: t.structuredId || t.id,
     aliases: t.aliases || [],
     availableSeats: t.availableSeats !== undefined ? t.availableSeats : t.totalSeats,
-    passengers,
-    passengerRequests,
+    passengers: isHost ? passengers : stripPhones(passengers),
+    passengerRequests: isHost ? passengerRequests : stripPhones(passengerRequests).filter((r) => r.passengerId === currentUserId),
     isHost,
     hasRequested: Boolean(userRequest),
     userRequestStatus: userRequest ? userRequest.status : (isConfirmed ? 'confirmed' : (wasRejected ? 'rejected' : 'none')),
@@ -916,6 +927,9 @@ export const formatStrangerTripForOffered = (t) => {
 export const getStrangerTripPassengers = (userId, tripId) => {
   const trip = strangerTrips.find((t) => t.id === tripId);
   if (!trip) return null;
+  if (trip.hostId !== userId) {
+    throw new ApiError(403, 'Only the host can manage this trip');
+  }
 
   const originName = trip.origin.includes(',') ? trip.origin.split(',')[0].trim() : trip.origin;
   const destName = trip.destination.includes(',') ? trip.destination.split(',')[0].trim() : trip.destination;
@@ -964,6 +978,9 @@ export const getStrangerTripPassengers = (userId, tripId) => {
 export const startStrangerTrip = (userId, tripId) => {
   const trip = findStrangerTrip(tripId);
   if (!trip) return null;
+  if (trip.hostId !== userId) {
+    throw new ApiError(403, 'Only the host can manage this trip');
+  }
   trip.status = 'IN_PROGRESS';
   saveStore();
 
@@ -1036,6 +1053,9 @@ export const startStrangerTrip = (userId, tripId) => {
 export const completeStrangerTrip = (userId, tripId) => {
   const trip = findStrangerTrip(tripId);
   if (!trip) return null;
+  if (trip.hostId !== userId) {
+    throw new ApiError(403, 'Only the host can manage this trip');
+  }
   trip.status = 'COMPLETED';
   saveStore();
 
@@ -1148,38 +1168,12 @@ export const createStrangerTrip = async (userId, data) => {
 
   // Sync to Prisma Ride so that it seamlessly shows in My Rides and Offered Rides everywhere
   try {
-    let driverProfile = user?.driverProfile;
-    if (!driverProfile && user) {
-      driverProfile = await prisma.driverProfile.create({
-        data: {
-          userId,
-          licenseNumber: `STRANGER-${Date.now().toString().slice(-6)}`,
-          licenseExpiryDate: new Date('2035-12-31'),
-          verificationStatus: 'APPROVED',
-        },
-      });
-      // Activate driver mode on user record
-      await prisma.user.update({
-        where: { id: userId },
-        data: { isDriverMode: true, activeRole: 'HOST' },
-      });
-    }
+    // Only mirror the trip as a Ride for an already *approved* driver with a real
+    // vehicle. Posting a stranger trip used to create an APPROVED driver profile
+    // (skipping KYC) plus an invented vehicle.
+    const driverProfile = user?.driverProfile?.verificationStatus === 'APPROVED' ? user.driverProfile : null;
 
-    let vehicle = driverProfile?.vehicles?.[0];
-    if (!vehicle && driverProfile) {
-      const isBike = (data.mode || '').toLowerCase() === 'bikepool';
-      vehicle = await prisma.vehicle.create({
-        data: {
-          driverId: driverProfile.id,
-          vehicleType: isBike ? 'BIKE' : 'CAR',
-          make: isBike ? 'Honda' : 'Hyundai',
-          model: isBike ? 'Activa' : 'i20',
-          color: 'White',
-          registrationNumber: `TS 09 ST ${Date.now().toString().slice(-4)}`,
-          capacity: totalSeats || (isBike ? 1 : 4),
-        },
-      });
-    }
+    const vehicle = driverProfile?.vehicles?.[0];
 
     if (driverProfile && vehicle) {
       const depDate = new Date();
@@ -1232,7 +1226,7 @@ export const updateStrangerTrip = async (userId, tripId, data) => {
   if (!trip) throw new ApiError(404, 'Stranger trip not found');
 
   // Verify ownership (allow seeded mock host IDs or matching user ID)
-  if (trip.hostId && trip.hostId !== userId && !trip.hostId.startsWith('host_')) {
+  if (trip.hostId && trip.hostId !== userId) {
     throw new ApiError(403, 'Unauthorized: You can only edit trips created by you');
   }
 
@@ -1291,7 +1285,7 @@ export const deleteStrangerTrip = async (userId, tripId) => {
   const index = strangerTrips.findIndex((t) => t.id === trip.id);
 
   // Verify ownership (allow seeded mock host IDs or matching user ID)
-  if (trip.hostId && trip.hostId !== userId && !trip.hostId.startsWith('host_')) {
+  if (trip.hostId && trip.hostId !== userId) {
     throw new ApiError(403, 'Unauthorized: You can only delete trips created by you');
   }
 
@@ -1498,7 +1492,7 @@ export const cancelStrangerTripRequest = async (userId, tripId) => {
 export const respondToStrangerTripRequest = async (hostUserId, tripId, requestId, action) => {
   const trip = findStrangerTrip(tripId);
   if (!trip) throw new ApiError(404, 'Stranger trip not found');
-  if (trip.hostId !== hostUserId && !trip.hostId.startsWith('host_')) {
+  if (trip.hostId !== hostUserId) {
     throw new ApiError(403, 'Unauthorized: Only the trip host can respond to requests');
   }
 
@@ -2068,7 +2062,7 @@ export const formatStrangerPlan = (p, currentUserId = null, currentUserGender = 
     price: Number(p.price || 0),
     description: p.description || '',
     tags: Array.isArray(p.tags) ? p.tags : [],
-    members,
+    members: isHost ? members : stripPhones(members),
     joinedUserIds,
     isJoined,
     isHost,
@@ -2844,7 +2838,7 @@ export const getStrangerReels = async (userId = null, req = null) => {
       isOwner,
       isHost: isOwner,
       commentsCount: Array.isArray(r.comments) ? r.comments.length : (r.commentsCount || 0),
-      trip: linkedTrip,
+      trip: publicTripView(linkedTrip),
       dueDate: r.dueDate || linkedTrip?.date || null,
       expiresAt: r.expiresAt || null,
     };
@@ -5425,3 +5419,28 @@ export const adminImportGlobeCatalog = async ({
     pricingConfig: globePricingConfig,
   };
 };
+
+/**
+ * True when userId belongs to the meetup / plan / stranger trip behind a group
+ * chat id (host, RSVP'd attendee, joined member, or confirmed passenger).
+ * Used by chat to stop people joining group chats they are not part of.
+ */
+export const isStrangerGroupMember = (kind, entityId, userId) => {
+  if (!entityId || !userId) return false;
+  const hasUser = (list) =>
+    Array.isArray(list) && list.some((m) => m === userId || m?.userId === userId || m?.id === userId || m?.passengerId === userId);
+  if (kind === 'meetup') {
+    const m = strangerMeetups.find((x) => x.id === entityId);
+    return Boolean(m && (m.hostId === userId || hasUser(m.rsvpedUserIds)));
+  }
+  if (kind === 'plan') {
+    const p = strangerPlans.find((x) => x.id === entityId || x.code === entityId);
+    if (p) return p.hostId === userId || hasUser(p.members) || hasUser(p.joinedUserIds);
+    const t = strangerTrips.find((x) => x.id === entityId || x.tripCode === entityId || x.code === entityId);
+    return Boolean(t && (t.hostId === userId || hasUser(t.passengers)));
+  }
+  return false;
+};
+
+/** Live in-memory stranger data (read-only use): avoids re-reading the JSON file. */
+export const getStrangerStoreSnapshot = () => ({ strangerMeetups, strangerTrips, strangerPlans });

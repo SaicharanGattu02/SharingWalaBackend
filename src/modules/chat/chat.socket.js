@@ -656,6 +656,8 @@ export const registerChatSocketHandlers = (io, socket) => {
   // 5. Typing indicator
   socket.on('typing_start', ({ conversationId }) => {
     if (!conversationId) return;
+    // Only rooms this socket joined (join_conversation checks membership).
+    if (!socket.rooms.has(`conv:${conversationId}`)) return;
     socket.to(`conv:${conversationId}`).emit('user_typing', {
       conversationId,
       userId,
@@ -666,6 +668,8 @@ export const registerChatSocketHandlers = (io, socket) => {
 
   socket.on('typing_stop', ({ conversationId }) => {
     if (!conversationId) return;
+    // Only rooms this socket joined (join_conversation checks membership).
+    if (!socket.rooms.has(`conv:${conversationId}`)) return;
     socket.to(`conv:${conversationId}`).emit('user_typing', {
       conversationId,
       userId,
@@ -698,6 +702,7 @@ export const registerChatSocketHandlers = (io, socket) => {
   // 6. Community event broadcast
   socket.on('community_event', ({ communityId, eventType, data }) => {
     if (!communityId) return;
+    if (!socket.rooms.has(`conv:community_${communityId}`)) return;
     io.to(`conv:community_${communityId}`).emit('community_update', {
       communityId,
       eventType,

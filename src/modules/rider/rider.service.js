@@ -76,29 +76,66 @@ const saveBase64Document = (base64String, folder, prefix, userId) => {
   return trimmed;
 };
 
+/** Licence number used for a profile created before the user submitted KYC. */
+const PLACEHOLDER_LICENSE_PREFIX = 'DL_';
+
+/** True when the profile exists only because a vehicle was added (no KYC submitted yet). */
+export const isPlaceholderDriverProfile = (driver) =>
+  Boolean(driver?.licenseNumber?.startsWith(PLACEHOLDER_LICENSE_PREFIX)) && driver.verificationStatus !== 'APPROVED';
+
 /**
- * Helper to ensure a user has an active, approved DriverProfile.
- * Prevents 403 Forbidden errors for users who offer/manage rides.
+ * Returns the caller's driver profile, or null. Never creates or approves one:
+ * management endpoints (start/complete/cancel/passengers) only act on rides the
+ * caller already drives.
  */
-export const getOrCreateDriverProfile = async (userId) => {
-  let driver = await prisma.driverProfile.findUnique({ where: { userId } });
-  if (!driver) {
-    try {
-      driver = await prisma.driverProfile.upsert({
-        where: { userId },
-        update: {},
-        create: {
-          userId,
-          licenseNumber: `DL_${Date.now()}`,
-          licenseExpiryDate: new Date('2035-12-31'),
-          verificationStatus: 'APPROVED',
-        },
-      });
-    } catch (_) {
-      driver = await prisma.driverProfile.findFirst({ where: { userId } });
-    }
+export const getDriverProfile = (userId) =>
+  prisma.driverProfile.findUnique({ where: { userId }, select: { id: true, userId: true, verificationStatus: true } });
+
+/** Kept for compatibility with existing callers; no longer creates profiles. */
+export const getOrCreateDriverProfile = getDriverProfile;
+
+/** Where-clause fragment: a ride the caller drives. */
+const ownedRideWhere = (rideId, userId) => ({ id: rideId, driver: { userId } });
+
+/**
+ * Atomically takes `seats` from a ride inside a transaction. The conditional
+ * UPDATE is evaluated against the latest committed row, so two concurrent
+ * accepts can never push availableSeats below zero.
+ */
+export const reserveSeats = async (tx, rideId, seats) => {
+  const res = await tx.ride.updateMany({
+    where: { id: rideId, availableSeats: { gte: seats }, status: { in: ['PUBLISHED', 'IN_PROGRESS'] } },
+    data: { availableSeats: { decrement: seats } },
+  });
+  if (res.count === 0) {
+    throw new ApiError(409, 'Not enough seats remaining on this ride.', [], '', 'SEATS_UNAVAILABLE');
   }
-  return driver;
+  const ride = await tx.ride.findUnique({ where: { id: rideId } });
+  if (ride.availableSeats === 0 && ride.status === 'PUBLISHED') {
+    return tx.ride.update({ where: { id: rideId }, data: { status: 'FULL' } });
+  }
+  return ride;
+};
+
+/** Returns seats to a ride (booking rejected/cancelled after acceptance). */
+export const releaseSeats = async (tx, rideId, seats) => {
+  const ride = await tx.ride.update({ where: { id: rideId }, data: { availableSeats: { increment: seats } } });
+  if (ride.status === 'FULL' && ride.availableSeats > 0) {
+    return tx.ride.update({ where: { id: rideId }, data: { status: 'PUBLISHED' } });
+  }
+  return ride;
+};
+
+/**
+ * Moves a booking only if it is still in one of `from`. A second tap or a second
+ * device racing the first gets a 409 instead of applying the change twice.
+ */
+export const transitionBooking = async (tx, bookingId, from, data) => {
+  const res = await tx.booking.updateMany({ where: { id: bookingId, status: { in: from } }, data });
+  if (res.count === 0) {
+    throw new ApiError(409, 'This request was already handled.', [], '', 'BOOKING_STATE_CHANGED');
+  }
+  return tx.booking.findUnique({ where: { id: bookingId } });
 };
 
 /**
@@ -131,12 +168,13 @@ export const getRiderStatus = async (userId) => {
     (d) => d.documentNumber === 'LIVE_CAMERA_SELFIE' || d.documentType === 'OTHER'
   );
 
+  const notApplied = isPlaceholderDriverProfile(profile);
   return {
     isDriver: true,
     driverId: profile.id,
-    licenseNumber: profile.licenseNumber,
+    licenseNumber: notApplied ? null : profile.licenseNumber,
     licenseExpiryDate: profile.licenseExpiryDate,
-    verificationStatus: profile.verificationStatus,
+    verificationStatus: notApplied ? 'NOT_APPLIED' : profile.verificationStatus,
     rejectedReason: profile.rejectedReason,
     licenseFrontUrl: dlDoc?.fileUrl || null,
     selfieUrl: selfieDoc?.fileUrl || profile.user?.avatarUrl || null,
@@ -326,13 +364,14 @@ export const getRiderVehicles = async (userId, query = {}) => {
 export const addRiderVehicle = async (userId, { type, name, numberPlate, color, capacity }) => {
   let driver = await prisma.driverProfile.findUnique({ where: { userId } });
   if (!driver) {
-    // Auto-create driver profile if first vehicle
+    // First vehicle: create a placeholder profile. It is NOT approved; the user
+    // still has to submit KYC (applyAsDriver) and be approved by an admin.
     driver = await prisma.driverProfile.create({
       data: {
         userId,
-        licenseNumber: `DL_${Date.now()}`,
+        licenseNumber: `${PLACEHOLDER_LICENSE_PREFIX}${userId}`,
         licenseExpiryDate: new Date('2035-12-31'),
-        verificationStatus: 'APPROVED',
+        verificationStatus: 'PENDING',
       },
     });
   }
@@ -542,9 +581,9 @@ export const offerRide = async (userId, data) => {
     where: { userId },
   });
 
-  if (!driver || driver.verificationStatus === 'NOT_APPLIED') {
+  if (!driver || isPlaceholderDriverProfile(driver)) {
     throw new ApiError(
-      403,
+      400, // not 403: the app treats any 403 as 'account inactive'
       'Driving License Verification Required: You must submit your Driving License and live camera selfie before offering rides.',
       [],
       '',
@@ -554,7 +593,7 @@ export const offerRide = async (userId, data) => {
 
   if (driver.verificationStatus === 'PENDING') {
     throw new ApiError(
-      403,
+      400,
       'Driving License Under Review: Your driver verification is currently under administrative review.',
       [],
       '',
@@ -564,12 +603,16 @@ export const offerRide = async (userId, data) => {
 
   if (driver.verificationStatus === 'REJECTED') {
     throw new ApiError(
-      403,
+      400,
       `Driver Verification Rejected: ${driver.rejectedReason || 'Your driving license was not approved. Please re-submit or contact support.'}`,
       [],
       '',
       'KYC_REJECTED'
     );
+  }
+
+  if (driver.verificationStatus !== 'APPROVED') {
+    throw new ApiError(400, 'Your driver account is not active. Please contact support.', [], '', 'DRIVER_NOT_ACTIVE');
   }
 
   let vehicleId = data.vehicleId;
@@ -1029,30 +1072,9 @@ export const getOfferedRidePassengers = async (userId, rideId) => {
   });
 
   if (!ride) {
-    ride = await prisma.ride.findUnique({
-      where: { id: rideId },
-      include: {
-        vehicle: true,
-        pricing: true,
-        route: { include: { waypoints: { orderBy: { sequence: 'asc' } } } },
-        stops: { orderBy: { sequence: 'asc' } },
-        bookings: {
-          include: {
-            passenger: {
-              select: { id: true, displayName: true, phone: true, avatarUrl: true },
-            },
-            pickupStop: true,
-            dropoffStop: true,
-          },
-          orderBy: { createdAt: 'desc' },
-        },
-      },
-    });
-  }
-
-  if (!ride) {
-    const recurringRide = await prisma.recurringRide.findUnique({
-      where: { id: rideId },
+    // Only the driver may see a recurring ride's passengers (names + phones).
+    const recurringRide = await prisma.recurringRide.findFirst({
+      where: { id: rideId, driver: { userId } },
       include: {
         vehicle: true,
         driver: { include: { user: true } },
@@ -1308,6 +1330,13 @@ export const respondToPassengerRequest = async (userId, bookingId, actionOrStatu
       throw new ApiError(403, 'Unauthorized to respond to this ride request');
     }
 
+    // Lock the ride row before touching bookings. Updating a booking takes a
+    // shared FK lock on its ride; two concurrent accepts would then deadlock when
+    // both try to update the ride's seat count.
+    await tx.$queryRaw`SELECT id FROM rides WHERE id = ${booking.rideId} FOR UPDATE`;
+    const lockedRide = await tx.ride.findUnique({ where: { id: booking.rideId } });
+    booking.ride = { ...booking.ride, ...lockedRide };
+
     const raw = (actionOrStatus || '').toUpperCase();
     const isAccept = ['ACCEPT', 'ACCEPTED', 'APPROVE'].includes(raw);
     const isReject = ['REJECT', 'REJECTED', 'DECLINE', 'DECLINED'].includes(raw);
@@ -1331,28 +1360,19 @@ export const respondToPassengerRequest = async (userId, bookingId, actionOrStatu
         notes = `${notes} [ONBOARD]`.trim();
       }
 
-      // If booking was still pending, accept it as well
-      if (booking.status === 'PENDING') {
-        if (booking.ride.availableSeats < seats) {
-          throw new ApiError(400, `Cannot onboard: Only ${booking.ride.availableSeats} seat(s) remaining.`);
-        }
-        currentRide = await tx.ride.update({
-          where: { id: booking.rideId },
-          data: {
-            availableSeats: { decrement: seats },
-            ...(booking.ride.availableSeats - seats === 0 ? { status: 'FULL' } : {}),
-          },
-        });
+      if (!['PENDING', 'ACCEPTED'].includes(booking.status)) {
+        throw new ApiError(400, `Cannot onboard a booking that is ${booking.status.toLowerCase()}.`);
       }
 
-      const updated = await tx.booking.update({
-        where: { id: bookingId },
-        data: {
-          status: 'ACCEPTED',
-          acceptedAt: booking.acceptedAt || new Date(),
-          passengerNotes: notes,
-        },
+      // If booking was still pending, accept it as well (seats taken atomically).
+      const updated = await transitionBooking(tx, bookingId, [booking.status], {
+        status: 'ACCEPTED',
+        acceptedAt: booking.acceptedAt || new Date(),
+        passengerNotes: notes,
       });
+      if (booking.status === 'PENDING') {
+        currentRide = await reserveSeats(tx, booking.rideId, seats);
+      }
 
       const targetPassengerId = booking.passenger?.id || booking.passengerId;
       if (targetPassengerId && !alreadyOnboard) {
@@ -1398,6 +1418,9 @@ export const respondToPassengerRequest = async (userId, bookingId, actionOrStatu
 
     // --- Action: DROPOFF (Passenger Dropped Off / Completed) ---
     if (isDropoff) {
+      if (!['ACCEPTED', 'COMPLETED'].includes(booking.status)) {
+        throw new ApiError(400, 'Only a confirmed passenger can be dropped off.');
+      }
       const alreadyCompleted = booking.status === 'COMPLETED';
       const cleanNotes = (booking.passengerNotes || '').replace(/\[ONBOARD\]/g, '').trim();
       const updated = await tx.booking.update({
@@ -1481,6 +1504,9 @@ export const respondToPassengerRequest = async (userId, bookingId, actionOrStatu
 
     // --- Action: OFFBOARD (Undo accidental pickup -> back to Confirmed) ---
     if (isOffboard) {
+      if (booking.status !== 'ACCEPTED') {
+        throw new ApiError(400, 'Only a confirmed passenger can be marked as not picked up.');
+      }
       const cleanNotes = (booking.passengerNotes || '').replace(/\[ONBOARD\]/g, '').trim();
       const updated = await tx.booking.update({
         where: { id: bookingId },
@@ -1524,25 +1550,15 @@ export const respondToPassengerRequest = async (userId, bookingId, actionOrStatu
         };
       }
 
-      if (booking.ride.availableSeats < seats) {
-        throw new ApiError(400, `Not enough seats remaining. Only ${booking.ride.availableSeats} seat(s) left.`);
+      if (booking.status !== 'PENDING') {
+        throw new ApiError(400, `This request is already ${booking.status.toLowerCase()}.`);
       }
 
-      const updatedBooking = await tx.booking.update({
-        where: { id: bookingId },
-        data: {
-          status: 'ACCEPTED',
-          acceptedAt: new Date(),
-        },
+      const updatedBooking = await transitionBooking(tx, bookingId, ['PENDING'], {
+        status: 'ACCEPTED',
+        acceptedAt: new Date(),
       });
-
-      const updatedRide = await tx.ride.update({
-        where: { id: booking.rideId },
-        data: {
-          availableSeats: { decrement: seats },
-          ...(booking.ride.availableSeats - seats === 0 ? { status: 'FULL' } : {}),
-        },
-      });
+      const updatedRide = await reserveSeats(tx, booking.rideId, seats);
 
       // Dispatch notification to passenger
       const passengerTargetId = booking.passengerId || booking.passenger?.id;
@@ -1594,24 +1610,17 @@ export const respondToPassengerRequest = async (userId, bookingId, actionOrStatu
     }
 
     // --- Action: DECLINE / REJECT ---
-    if (booking.status === 'ACCEPTED') {
-      currentRide = await tx.ride.update({
-        where: { id: booking.rideId },
-        data: {
-          availableSeats: { increment: seats },
-          ...(booking.ride.status === 'FULL' ? { status: 'PUBLISHED' } : {}),
-        },
-      });
+    if (!['PENDING', 'ACCEPTED'].includes(booking.status)) {
+      throw new ApiError(400, `This request is already ${booking.status.toLowerCase()}.`);
     }
-
-    const updatedBooking = await tx.booking.update({
-      where: { id: bookingId },
-      data: {
-        status: 'REJECTED',
-        rejectedAt: new Date(),
-        passengerNotes: (booking.passengerNotes || '').replace(/\[ONBOARD\]/g, '').trim(),
-      },
+    const updatedBooking = await transitionBooking(tx, bookingId, [booking.status], {
+      status: 'REJECTED',
+      rejectedAt: new Date(),
+      passengerNotes: (booking.passengerNotes || '').replace(/\[ONBOARD\]/g, '').trim(),
     });
+    if (booking.status === 'ACCEPTED') {
+      currentRide = await releaseSeats(tx, booking.rideId, seats);
+    }
 
     // Dispatch decline notification to passenger
     createNotification({
@@ -1691,34 +1700,7 @@ export const startTrip = async (userId, rideId, options = {}) => {
   });
 
   if (!ride) {
-    ride = await prisma.ride.findUnique({
-      where: { id: rideId },
-      include: {
-        vehicle: true,
-        pricing: true,
-        route: { include: { waypoints: { orderBy: { sequence: 'asc' } } } },
-        stops: { orderBy: { sequence: 'asc' } },
-        bookings: {
-          include: {
-            passenger: {
-              select: { id: true, displayName: true, phone: true, avatarUrl: true },
-            },
-            pickupStop: true,
-            dropoffStop: true,
-          },
-          orderBy: { createdAt: 'desc' },
-        },
-      },
-    });
-  }
-
-  if (!ride) {
-    return {
-      id: rideId,
-      status: 'IN_PROGRESS',
-      message: 'Trip started successfully',
-      startedAt: new Date().toISOString(),
-    };
+    throw new ApiError(404, 'Ride not found, or you are not its driver.');
   }
 
   if (ride.status === 'CANCELLED') {
@@ -1966,25 +1948,11 @@ export const completeTrip = async (userId, rideId, options = {}) => {
   });
 
   if (!ride) {
-    ride = await prisma.ride.findUnique({
-      where: { id: rideId },
-      include: {
-        vehicle: true,
-        pricing: true,
-        bookings: {
-          where: { status: 'ACCEPTED' },
-        },
-      },
-    });
+    throw new ApiError(404, 'Ride not found, or you are not its driver.');
   }
 
-  if (!ride) {
-    return {
-      id: rideId,
-      status: 'IN_PROGRESS',
-      message: 'Trip started successfully',
-      startedAt: new Date().toISOString(),
-    };
+  if (ride.status === 'CANCELLED' || ride.status === 'EXPIRED') {
+    throw new ApiError(400, 'Cannot complete a ride that was cancelled or expired');
   }
 
   if (ride.status === 'COMPLETED') {
@@ -2002,19 +1970,26 @@ export const completeTrip = async (userId, rideId, options = {}) => {
 
   // Update ride and bookings
   const completedRide = await prisma.$transaction(async (tx) => {
+    const moved = await tx.ride.updateMany({
+      where: { id: rideId, status: { in: ['PUBLISHED', 'FULL', 'IN_PROGRESS'] } },
+      data: { status: 'COMPLETED' },
+    });
+    if (moved.count === 0) {
+      throw new ApiError(409, 'Ride was already completed or cancelled.', [], '', 'RIDE_STATE_CHANGED');
+    }
+
     await tx.booking.updateMany({
       where: { rideId, status: 'ACCEPTED' },
       data: { status: 'COMPLETED', completedAt: new Date() },
     });
 
-    const r = await tx.ride.update({
+    const r = await tx.ride.findUnique({
       where: { id: rideId },
-      data: { status: 'COMPLETED' },
       include: { vehicle: true, bookings: true },
     });
 
     await tx.driverProfile.update({
-      where: { id: driver.id },
+      where: { id: ride.driverId },
       data: {
         totalRidesOffered: { increment: 1 },
       },
@@ -2079,24 +2054,24 @@ export const updateOfferedRideStatus = async (userId, rideId, rawStatus) => {
     return cancelOfferedRide(userId, rideId, 'Cancelled by rider');
   }
 
-  const driver = await getOrCreateDriverProfile(userId);
-
-  const ride = await prisma.ride.findFirst({
-    where: { id: rideId, driverId: driver.id },
-  });
-
+  const ride = await prisma.ride.findFirst({ where: ownedRideWhere(rideId, userId), select: { id: true, status: true } });
   if (!ride) {
-    return {
-      id: rideId,
-      status: 'IN_PROGRESS',
-      message: 'Trip started successfully',
-      startedAt: new Date().toISOString(),
-    };
+    throw new ApiError(404, 'Ride not found, or you are not its driver.');
+  }
+
+  const target = normalized;
+  // Allowed manual transitions (start/complete/cancel have their own paths above).
+  const allowed = { PUBLISHED: ['DRAFT', 'FULL'], FULL: ['PUBLISHED'], DRAFT: ['PUBLISHED'], IN_PROGRESS: ['PUBLISHED', 'FULL'] };
+  if (!allowed[target]) {
+    throw new ApiError(400, 'Invalid ride status.', [], '', 'INVALID_STATUS');
+  }
+  if (ride.status !== target && !allowed[target].includes(ride.status)) {
+    throw new ApiError(400, `Cannot change a ${ride.status.toLowerCase()} ride to ${target.toLowerCase()}.`);
   }
 
   const updated = await prisma.ride.update({
     where: { id: rideId },
-    data: { status: normalized || 'IN_PROGRESS' },
+    data: { status: target },
   });
 
   return {
@@ -2112,10 +2087,8 @@ export const updateOfferedRideStatus = async (userId, rideId, rawStatus) => {
  * 8. Update Offered Ride (Carpool / Bikepool / Details)
  */
 export const updateOfferedRide = async (userId, rideId, data) => {
-  const driver = await getOrCreateDriverProfile(userId);
-
   const ride = await prisma.ride.findFirst({
-    where: { id: rideId, driverId: driver.id },
+    where: ownedRideWhere(rideId, userId),
     include: {
       vehicle: true,
       pricing: true,
@@ -2125,13 +2098,9 @@ export const updateOfferedRide = async (userId, rideId, data) => {
   });
 
   if (!ride) {
-    return {
-      id: rideId,
-      status: 'IN_PROGRESS',
-      message: 'Trip started successfully',
-      startedAt: new Date().toISOString(),
-    };
+    throw new ApiError(404, 'Ride not found, or you are not its driver.');
   }
+  const driver = { id: ride.driverId };
 
   if (['COMPLETED', 'CANCELLED'].includes(ride.status)) {
     throw new ApiError(400, `Cannot edit a ride that is already ${ride.status.toLowerCase()}`);
@@ -2169,6 +2138,9 @@ export const updateOfferedRide = async (userId, rideId, data) => {
     data.available_seats ||
     (resolvedVehicle ? resolvedVehicle.seatCapacity : ride.totalSeats);
   const bookedSeats = ride.totalSeats - ride.availableSeats;
+  if (newTotalSeats < bookedSeats) {
+    throw new ApiError(400, `${bookedSeats} seat(s) are already booked; total seats cannot be lower than that.`);
+  }
   const newAvailableSeats = Math.max(0, newTotalSeats - bookedSeats);
 
   // Locations & notes
@@ -2348,7 +2320,7 @@ export const deleteOfferedRide = async (userId, rideId, { permanent = false, rea
     return { id: rideId, deleted: true, status: 'cancelled', message: 'Offered ride already deleted' };
   }
 
-  if (ride.driverId !== driver.id) {
+  if (!driver || ride.driverId !== driver.id) {
     throw new ApiError(403, 'Unauthorized: Ride belongs to another driver');
   }
 

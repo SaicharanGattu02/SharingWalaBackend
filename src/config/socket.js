@@ -39,8 +39,13 @@ export const initSocket = (httpServer) => {
 
       const decoded = jwt.verify(token, env.jwt.secret);
 
+      // A 2FA tempToken (adminId + action, no isAdmin) is not a session.
+      if (decoded.action) {
+        return next(new Error('Invalid token'));
+      }
+
       // Handle Admin Dashboard socket connections
-      if (decoded.isAdmin || decoded.adminId) {
+      if (decoded.isAdmin === true && decoded.adminId) {
         const adminId = decoded.adminId || decoded.userId;
         const admin = await prisma.adminUser.findUnique({
           where: { id: adminId },

@@ -28,7 +28,9 @@ export const authenticateAdmin = asyncHandler(async (req, res, next) => {
     throw new ApiError(401, 'Invalid or expired admin access token');
   }
 
-  if (!decoded.adminId && !decoded.isAdmin) {
+  // Only a full admin session token: the password-only 2FA tempToken also has
+  // adminId (but an "action" claim and no isAdmin) and must not work here.
+  if (decoded.isAdmin !== true || !decoded.adminId || decoded.action) {
     throw new ApiError(403, 'Forbidden: Token is not authorized for administrative operations');
   }
 

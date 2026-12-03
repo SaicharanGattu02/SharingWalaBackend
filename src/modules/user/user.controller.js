@@ -52,13 +52,13 @@ export const deleteTrustedContact = asyncHandler(async (req, res) => {
 });
 
 export const searchRides = asyncHandler(async (req, res) => {
-  const currentUserId = req.user?.id || req.query.userId || req.query.passengerId;
+  const currentUserId = req.user?.id || null; // never trust a userId from the query string
   const rides = await userService.searchUserRides(req.query, currentUserId);
   res.status(200).json(new ApiResponse(200, rides, 'Available rides found'));
 });
 
 export const getRideDetails = asyncHandler(async (req, res) => {
-  const currentUserId = req.user?.id || req.query.userId || req.query.passengerId;
+  const currentUserId = req.user?.id || null; // never trust a userId from the query string
   const ride = await userService.getRideDetails(req.params.id, currentUserId);
   res.status(200).json(new ApiResponse(200, ride, 'Ride details retrieved'));
 });

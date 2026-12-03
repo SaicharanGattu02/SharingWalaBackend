@@ -205,7 +205,13 @@ export const verifyMsg91Otp = async ({ phone, otp, reqId: directReqId }) => {
 
   const currentMap = loadOtpSessions();
   const session = otpSessions.get(formattedMobile) || currentMap.get(formattedMobile);
-  const activeReqId = directReqId || session?.reqId;
+  // The reqId must be the one this server issued for THIS phone number.
+  // Trusting a client-supplied reqId let anyone verify their own OTP against
+  // someone else's phone number (account takeover).
+  const activeReqId = session?.reqId;
+  if (activeReqId && directReqId && String(directReqId).trim() !== activeReqId) {
+    throw new ApiError(400, 'Invalid or expired OTP. Please try again.', [], '', 'INVALID_OTP');
+  }
 
   if (!activeReqId) {
     throw new ApiError(400, 'OTP session expired or not found. Please tap "Resend OTP" to get a new code.', [], '', 'INVALID_OTP');

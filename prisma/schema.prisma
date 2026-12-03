@@ -398,6 +398,7 @@ model UserDevice {
   user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([userId, appVersion, lastActiveAt]) // per-request device-session check in auth middleware
   @@map("user_devices")
 }
 
@@ -667,6 +668,7 @@ model Ride {
 
   @@index([status, departureAt, availableSeats])
   @@index([driverId, status])
+  @@index([driverId, status, departureAt]) // my-rides / offered / history lists, sorted by departure
   @@map("rides")
 }
 
@@ -785,6 +787,7 @@ model Booking {
 
   @@index([rideId, status])
   @@index([passengerId, status])
+  @@index([passengerId, createdAt]) // passenger history / requested lists, newest first
   @@map("bookings")
 }
 
@@ -1004,6 +1007,7 @@ model ConversationParticipant {
 
   @@unique([conversationId, userId])
   @@index([userId])
+  @@index([userId, isHidden]) // chat list
   @@map("conversation_participants")
 }
 

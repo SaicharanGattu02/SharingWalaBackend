@@ -316,6 +316,44 @@ export async function resolvePeerUserId(conversationId, currentUserId) {
   return null;
 }
 
+/** Whether userId is a member of the entity behind a group conversation id. */
+async function canJoinGroupConversation(conversationId, userId) {
+  try {
+    if (conversationId.startsWith('community_')) {
+      const communityId = conversationId.slice('community_'.length);
+      const m = await prisma.communityMember.findUnique({
+        where: { communityId_userId: { communityId, userId } },
+        select: { isApproved: true },
+      });
+      return Boolean(m?.isApproved);
+    }
+    if (conversationId.startsWith('ride_group_')) {
+      const rideId = conversationId.slice('ride_group_'.length);
+      const ride = await prisma.ride.findFirst({
+        where: {
+          id: rideId,
+          OR: [
+            { driver: { userId } },
+            { bookings: { some: { passengerId: userId, status: { in: ['ACCEPTED', 'COMPLETED'] } } } },
+          ],
+        },
+        select: { id: true },
+      });
+      return Boolean(ride);
+    }
+    const { isStrangerGroupMember } = await import('../stranger/stranger.service.js');
+    if (conversationId.startsWith('meetup_chat_') || conversationId.startsWith('meetup_')) {
+      const id = conversationId.startsWith('meetup_chat_') ? conversationId.slice('meetup_chat_'.length) : conversationId;
+      return isStrangerGroupMember('meetup', id, userId);
+    }
+    if (conversationId.startsWith('plan_chat_') || conversationId.startsWith('plan_group_')) {
+      const id = conversationId.replace('plan_chat_', '').replace('plan_group_', '');
+      return isStrangerGroupMember('plan', id, userId);
+    }
+  } catch (_) {}
+  return false;
+}
+
 // Auto-provision or update conversation with strict 1-to-1 DIRECT vs GROUP classification
 export async function ensureConversationRecord(conversationId, userId) {
   const isExplicitGroup =
@@ -330,6 +368,16 @@ export async function ensureConversationRecord(conversationId, userId) {
 
   // 1-on-1 Direct Chats: Canonical deterministic ID direct_${[u1, u2].sort().join('_')}
   if (isDirect) {
+    // direct_<A>_<B> belongs to A and B only. (Another user asking for it used
+    // to be redirected to their own chat with A *and* have A↔B's messages moved
+    // into it.)
+    if (conversationId.startsWith('direct_')) {
+      const parts = conversationId.split('_');
+      if (parts.length >= 3 && parts[1] !== userId && parts[2] !== userId) {
+        throw new ApiError(404, 'Conversation not found', [], '', 'NOT_A_PARTICIPANT');
+      }
+    }
+
     const peerUserId = await resolvePeerUserId(conversationId, userId);
 
     if (peerUserId && peerUserId === userId) {
@@ -364,6 +412,13 @@ export async function ensureConversationRecord(conversationId, userId) {
         },
       });
     } else {
+      // An existing conversation that is not the caller's canonical chat with a
+      // resolved peer may only be opened by its existing participants.
+      const isParticipant = conversation.participants.some((p) => p.userId === userId);
+      if (!peerUserId && !isParticipant) {
+        throw new ApiError(404, 'Conversation not found', [], '', 'NOT_A_PARTICIPANT');
+      }
+
       if (conversation.type !== 'DIRECT') {
         conversation = await prisma.conversation.update({
           where: { id: targetConvId },
@@ -388,13 +443,20 @@ export async function ensureConversationRecord(conversationId, userId) {
       }
     }
 
-    // Migrate any legacy messages that were sent under an alias conversationId
+    // Migrate legacy messages sent under an alias id, but only when the caller
+    // was a participant of that alias conversation (never someone else's chat).
     if (conversationId !== targetConvId) {
       try {
-        await prisma.chatMessage.updateMany({
-          where: { conversationId },
-          data: { conversationId: targetConvId },
+        const aliasMember = await prisma.conversationParticipant.findUnique({
+          where: { conversationId_userId: { conversationId, userId } },
+          select: { id: true },
         });
+        if (aliasMember) {
+          await prisma.chatMessage.updateMany({
+            where: { conversationId },
+            data: { conversationId: targetConvId },
+          });
+        }
       } catch (_) {}
     }
 
@@ -473,6 +535,10 @@ export async function ensureConversationRecord(conversationId, userId) {
   });
 
   if (!participant) {
+    // Group chats: only members of the community / ride / meetup / plan may join.
+    if (!(await canJoinGroupConversation(conversationId, userId))) {
+      throw new ApiError(404, 'Join this group first to see its chat', [], '', 'NOT_A_GROUP_MEMBER');
+    }
     participant = await prisma.conversationParticipant.create({
       data: { conversationId, userId },
       include: {
@@ -496,13 +562,17 @@ export async function ensureConversationRecord(conversationId, userId) {
   };
 }
 
-function resolveConversationMetadata(conv, currentUserId) {
-  let strangerStore = { strangerMeetups: [], strangerTrips: [], strangerPlans: [] };
-  try {
-    if (fs.existsSync(storePath)) {
-      strangerStore = JSON.parse(fs.readFileSync(storePath, 'utf8'));
-    }
-  } catch (_) {}
+function resolveConversationMetadata(conv, currentUserId, store = null) {
+  // The caller passes the stranger data once per request; this used to read and
+  // parse the whole stranger_store.json once per conversation in the list.
+  let strangerStore = store || { strangerMeetups: [], strangerTrips: [], strangerPlans: [] };
+  if (!store) {
+    try {
+      if (fs.existsSync(storePath)) {
+        strangerStore = JSON.parse(fs.readFileSync(storePath, 'utf8'));
+      }
+    } catch (_) {}
+  }
 
   const convId = conv.id || '';
   const rawType = (conv.type || '').toUpperCase();
@@ -693,36 +763,38 @@ export const getUserConversations = async (userId, typeFilter = null, search = n
       },
     });
 
-    for (const m of userMemberships) {
-      if (!m.community || !m.community.isActive) continue;
-      const convId = `community_${m.community.id}`;
-      let conv = await prisma.conversation.findFirst({
-        where: { OR: [{ id: convId }, { communityId: m.community.id }] },
+    // Batched: one lookup for all community chats, creates only for missing
+    // ones, one createMany for memberships (was 2-3 queries per community).
+    const active = userMemberships.filter((m) => m.community && m.community.isActive);
+    if (active.length > 0) {
+      const ids = active.map((m) => m.community.id);
+      const existing = await prisma.conversation.findMany({
+        where: { OR: [{ id: { in: ids.map((id) => `community_${id}`) } }, { communityId: { in: ids } }] },
+        select: { id: true, communityId: true },
       });
-      if (!conv) {
-        conv = await prisma.conversation.create({
+      const convByCommunity = new Map();
+      for (const c of existing) {
+        const cid = c.communityId || c.id.replace(/^community_/, '');
+        if (!convByCommunity.has(cid)) convByCommunity.set(cid, c.id);
+      }
+      for (const m of active) {
+        if (convByCommunity.has(m.community.id)) continue;
+        const conv = await prisma.conversation.create({
           data: {
-            id: convId,
+            id: `community_${m.community.id}`,
             type: 'COMMUNITY_GROUP',
             communityId: m.community.id,
             title: m.community.name,
             lastMessageAt: m.community.createdAt || new Date(0),
           },
-        });
+          select: { id: true },
+        }).catch(() => null);
+        if (conv) convByCommunity.set(m.community.id, conv.id);
       }
-      await prisma.conversationParticipant.upsert({
-        where: {
-          conversationId_userId: {
-            conversationId: conv.id,
-            userId,
-          },
-        },
-        update: {},
-        create: {
-          conversationId: conv.id,
-          userId,
-        },
-      }).catch(() => {});
+      await prisma.conversationParticipant.createMany({
+        data: [...convByCommunity.values()].map((conversationId) => ({ conversationId, userId })),
+        skipDuplicates: true,
+      });
     }
   } catch (syncErr) {
     console.warn('[ChatService] Community auto-sync error:', syncErr.message);
@@ -846,6 +918,12 @@ export const getUserConversations = async (userId, typeFilter = null, search = n
     },
   });
 
+  let strangerSnapshot = null;
+  try {
+    const { getStrangerStoreSnapshot } = await import('../stranger/stranger.service.js');
+    strangerSnapshot = getStrangerStoreSnapshot();
+  } catch (_) {}
+
   // Calculate unread counts for each conversation
   const results = await Promise.all(
     participations.map(async (p) => {
@@ -865,7 +943,7 @@ export const getUserConversations = async (userId, typeFilter = null, search = n
         },
       });
 
-      const meta = resolveConversationMetadata(conv, userId);
+      const meta = resolveConversationMetadata(conv, userId, strangerSnapshot);
       const otherParticipant = conv.participants?.find((part) => part.userId !== userId);
 
       const lastMsg =

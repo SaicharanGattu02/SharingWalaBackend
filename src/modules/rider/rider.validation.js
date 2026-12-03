@@ -41,11 +41,11 @@ export const offerRideSchema = {
     rideType: z.string().default('oneTime'), // 'oneTime' or 'recurring'
     activeDays: z.array(z.string()).optional(), // e.g. ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']
     origin: z.string().min(2),
-    originLat: z.number().optional(),
-    originLng: z.number().optional(),
+    originLat: z.number().min(-90).max(90).optional(),
+    originLng: z.number().min(-180).max(180).optional(),
     destination: z.string().min(2),
-    destLat: z.number().optional(),
-    destLng: z.number().optional(),
+    destLat: z.number().min(-90).max(90).optional(),
+    destLng: z.number().min(-180).max(180).optional(),
     departureTime: z.string().min(1), // e.g. "08:30 AM"
     returnTime: z.string().optional(), // e.g. "06:00 PM"
     date: z.string().optional(), // e.g. "Today" or ISO string
@@ -84,11 +84,11 @@ export const updateOfferRideSchema = {
     activeDays: z.array(z.string()).optional(),
     active_days: z.array(z.string()).optional(),
     origin: z.string().min(2).optional(),
-    originLat: z.number().optional(),
-    originLng: z.number().optional(),
+    originLat: z.number().min(-90).max(90).optional(),
+    originLng: z.number().min(-180).max(180).optional(),
     destination: z.string().min(2).optional(),
-    destLat: z.number().optional(),
-    destLng: z.number().optional(),
+    destLat: z.number().min(-90).max(90).optional(),
+    destLng: z.number().min(-180).max(180).optional(),
     departureTime: z.string().optional(),
     departure_time: z.string().optional(),
     returnTime: z.string().optional(),
