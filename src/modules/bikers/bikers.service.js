@@ -703,7 +703,7 @@ export const respondToBikerTripRequest = async (
             conversationId: trip.conversation.id,
             userId: member.userId,
           },
-          update: { leftAt: null },
+          update: { isHidden: false },
         });
       }
     });
