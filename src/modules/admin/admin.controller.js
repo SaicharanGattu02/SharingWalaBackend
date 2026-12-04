@@ -405,3 +405,35 @@ export const createStrangerReel = asyncHandler(async (req, res) => {
   res.status(201).json(new ApiResponse(201, newReel, 'Stranger reel published successfully'));
 });
 
+// ==============================================================================
+// 13. BIKERS CLUB CONTROLLER
+// ==============================================================================
+
+export const getBikerStats = asyncHandler(async (req, res) => {
+  const stats = await adminService.getBikerStats();
+  res.status(200).json(new ApiResponse(200, stats, 'Biker club stats retrieved'));
+});
+
+export const getBikerTrips = asyncHandler(async (req, res) => {
+  const trips = await adminService.getAdminBikerTrips(req.query);
+  res.status(200).json(new ApiResponse(200, trips, 'Biker trips retrieved'));
+});
+
+export const updateBikerTripStatus = asyncHandler(async (req, res) => {
+  const ipAddress = req.ip || req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+  const result = await adminService.updateAdminBikerTripStatus(
+    req.admin.id,
+    req.params.id,
+    req.body?.status,
+    req.body?.reason,
+    ipAddress
+  );
+  res.status(200).json(new ApiResponse(200, result, result.message));
+});
+
+export const deleteBikerTrip = asyncHandler(async (req, res) => {
+  const ipAddress = req.ip || req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+  const result = await adminService.deleteAdminBikerTrip(req.admin.id, req.params.id, ipAddress);
+  res.status(200).json(new ApiResponse(200, result, result.message));
+});
+

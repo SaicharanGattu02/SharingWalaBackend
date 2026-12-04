@@ -437,5 +437,14 @@ router.get('/stranger/reels', adminController.getStrangerReels);
 router.post('/stranger/reels', adminController.createStrangerReel);
 router.delete('/stranger/reels/:id', adminController.deleteStrangerReel);
 
+// ==============================================================================
+// 14. BIKERS CLUB ADMINISTRATION (Bike Trips & Moderation)
+// ==============================================================================
+
+router.get('/bikers/stats', adminController.getBikerStats);
+router.get('/bikers/trips', adminController.getBikerTrips);
+router.patch('/bikers/trips/:id/status', adminController.updateBikerTripStatus);
+router.delete('/bikers/trips/:id', adminController.deleteBikerTrip);
+
 export default router;
 

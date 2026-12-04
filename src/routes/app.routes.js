@@ -4,6 +4,7 @@ import { Router } from 'express';
 import userPersonaRoutes from '../modules/user/user.routes.js';
 import riderPersonaRoutes from '../modules/rider/rider.routes.js';
 import strangerPersonaRoutes from '../modules/stranger/stranger.routes.js';
+import bikersRoutes from '../modules/bikers/bikers.routes.js';
 
 const router = Router();
 
@@ -36,6 +37,7 @@ const router = Router();
 // ------------------------------------------------------------------------------
 router.use('/user/stranger', strangerPersonaRoutes);
 router.use('/stranger', strangerPersonaRoutes);
+router.use('/bikers', bikersRoutes);
 router.use('/user', userPersonaRoutes);
 
 // ------------------------------------------------------------------------------

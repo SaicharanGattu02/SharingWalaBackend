@@ -2136,4 +2136,142 @@ export const createAdminStrangerReel = async (adminId, data, ipAddress) => {
   return newReel;
 };
 
+// ==============================================================================
+// 13. BIKERS CLUB ADMINISTRATION (Bike Trips & Members)
+// ==============================================================================
+
+export const getBikerStats = async () => {
+  return await withDbTimeout(async () => {
+    const [totalTrips, activeTrips, confirmedRiders, pendingRequests] = await Promise.all([
+      prisma.bikerTrip.count(),
+      prisma.bikerTrip.count({ where: { status: { in: ['PUBLISHED', 'DISCOVERABLE', 'IN_PROGRESS', 'FULL'] } } }),
+      prisma.tripMember.count({ where: { status: 'ACCEPTED' } }),
+      prisma.tripMember.count({ where: { status: 'REQUESTED' } }),
+    ]);
+
+    return {
+      totalTrips,
+      activeTrips,
+      confirmedRiders,
+      pendingRequests,
+    };
+  });
+};
+
+export const getAdminBikerTrips = async (query = {}) => {
+  const { search = '', status = '' } = query;
+  const q = String(search || '').trim();
+  const st = String(status || '').trim().toUpperCase();
+
+  return await withDbTimeout(async () => {
+    const where = {};
+    if (st && st !== 'ALL') {
+      where.status = st;
+    }
+    if (q) {
+      where.OR = [
+        { title: { contains: q } },
+        { startLocationName: { contains: q } },
+        { endLocationName: { contains: q } },
+        { organizer: { displayName: { contains: q } } },
+      ];
+    }
+
+    const trips = await prisma.bikerTrip.findMany({
+      where,
+      include: {
+        organizer: {
+          select: { id: true, displayName: true, avatarUrl: true, phone: true },
+        },
+        requirements: true,
+        preferences: true,
+        members: {
+          include: {
+            user: { select: { id: true, displayName: true, avatarUrl: true } },
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+
+    return trips.map((t) => ({
+      id: t.id,
+      title: t.title,
+      description: t.description,
+      coverImageUrl: t.coverImageUrl,
+      status: t.status,
+      startDate: t.startDate?.toISOString() || '',
+      endDate: t.endDate?.toISOString() || '',
+      startTime: t.startTime || '06:00 AM',
+      startLocationName: t.startLocationName,
+      endLocationName: t.endLocationName,
+      minRiders: t.minRiders,
+      maxRiders: t.maxRiders,
+      currentRiders: t.currentRiders,
+      durationDays: t.durationDays,
+      organizerId: t.organizerId,
+      organizerName: t.organizer?.displayName || 'Biker',
+      organizerAvatar: t.organizer?.avatarUrl || null,
+      organizerPhone: t.organizer?.phone || null,
+      minEngineCc: t.requirements?.minEngineCc || 150,
+      helmetMandatory: t.requirements?.helmetMandatory ?? true,
+      tripStyle: t.preferences?.tripStyle || 'ADVENTURE',
+      ridingPace: t.preferences?.ridingPace || 'MODERATE',
+      pendingRequestsCount: t.members.filter((m) => m.status === 'REQUESTED').length,
+      acceptedRidersCount: t.members.filter((m) => m.status === 'ACCEPTED').length,
+      createdAt: t.createdAt?.toISOString() || '',
+    }));
+  });
+};
+
+export const updateAdminBikerTripStatus = async (adminId, tripId, status, reason, ipAddress) => {
+  const nextStatus = String(status || '').toUpperCase();
+  const allowed = ['PUBLISHED', 'CANCELLED', 'COMPLETED', 'FULL'];
+  if (!allowed.includes(nextStatus)) {
+    throw new ApiError(400, `Invalid status. Allowed: ${allowed.join(', ')}`);
+  }
+
+  const trip = await prisma.bikerTrip.findUnique({ where: { id: tripId } });
+  if (!trip) throw new ApiError(404, 'Bike trip not found');
+
+  await prisma.bikerTrip.update({
+    where: { id: tripId },
+    data: {
+      status: nextStatus,
+      cancelledAt: nextStatus === 'CANCELLED' ? new Date() : null,
+      cancellationReason: nextStatus === 'CANCELLED' ? (reason || 'Moderated by Admin') : null,
+    },
+  });
+
+  await logAdminActivity({
+    adminId,
+    action: 'BIKER_TRIP_STATUS_UPDATED',
+    entityType: 'BIKER_TRIP',
+    entityId: tripId,
+    ipAddress,
+    details: { status: nextStatus, reason },
+  });
+
+  return { message: `Bike trip marked as ${nextStatus}` };
+};
+
+export const deleteAdminBikerTrip = async (adminId, tripId, ipAddress) => {
+  const trip = await prisma.bikerTrip.findUnique({ where: { id: tripId } });
+  if (!trip) throw new ApiError(404, 'Bike trip not found');
+
+  await prisma.bikerTrip.delete({ where: { id: tripId } });
+
+  await logAdminActivity({
+    adminId,
+    action: 'BIKER_TRIP_DELETED',
+    entityType: 'BIKER_TRIP',
+    entityId: tripId,
+    ipAddress,
+    details: { title: trip.title },
+  });
+
+  return { message: 'Bike trip removed successfully' };
+};
+
 
