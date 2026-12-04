@@ -1,0 +1,410 @@
+import { env } from '../../config/env.js';
+import { ApiError } from '../../utils/apiError.js';
+
+const PLACES_AUTOCOMPLETE_URL = 'https://places.googleapis.com/v1/places:autocomplete';
+const PLACES_DETAILS_BASE_URL = 'https://places.googleapis.com/v1/places';
+const ROUTES_API_URL = 'https://routes.googleapis.com/directions/v2:computeRoutes';
+const GEOCODE_API_URL = 'https://maps.googleapis.com/maps/api/geocode/json';
+
+const TIMEOUT_MS = 8000;
+
+// Bounded TTL caches for cost optimization
+const routeCache = new Map();
+const placeDetailsCache = new Map();
+const geocodeCache = new Map();
+
+const getCached = (cache, key) => {
+  const entry = cache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    cache.delete(key);
+    return null;
+  }
+  return entry.value;
+};
+
+const setCached = (cache, key, value, ttlMs, maxSize = 250) => {
+  if (cache.size >= maxSize) {
+    const firstKey = cache.keys().next().value;
+    if (firstKey !== undefined) cache.delete(firstKey);
+  }
+  cache.set(key, { value, expiresAt: Date.now() + ttlMs });
+};
+
+const requireServerKey = () => {
+  const key = env.googleMaps?.serverApiKey;
+  if (!key) {
+    throw new ApiError(
+      503,
+      'Google Maps service is not configured on the server (missing GOOGLE_MAPS_SERVER_API_KEY)'
+    );
+  }
+  return key;
+};
+
+const assertNonZeroCoord = (lat, lng, label) => {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
+    throw new ApiError(400, `Invalid ${label} coordinates`);
+  }
+};
+
+export const autocompletePlaces = async ({
+  input,
+  sessionToken,
+  latitude,
+  longitude,
+  radiusMeters = 50000,
+}) => {
+  const apiKey = requireServerKey();
+
+  const body = {
+    input,
+    includedRegionCodes: ['in'],
+    languageCode: 'en',
+  };
+
+  if (sessionToken) {
+    body.sessionToken = sessionToken;
+  }
+
+  if (
+    Number.isFinite(latitude) &&
+    Number.isFinite(longitude) &&
+    (latitude !== 0 || longitude !== 0)
+  ) {
+    body.locationBias = {
+      circle: {
+        center: { latitude, longitude },
+        radius: Math.min(50000, Math.max(500, Number(radiusMeters) || 50000)),
+      },
+    };
+  }
+
+  let response;
+  try {
+    response = await fetch(PLACES_AUTOCOMPLETE_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Goog-Api-Key': apiKey,
+        'X-Goog-FieldMask':
+          'suggestions.placePrediction.placeId,suggestions.placePrediction.text,suggestions.placePrediction.structuredFormat,suggestions.placePrediction.distanceMeters',
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch (err) {
+    throw new ApiError(502, 'Unable to reach Google Places service');
+  }
+
+  if (!response.ok) {
+    const errBody = await response.text().catch(() => '');
+    console.warn(`[MapsService] Places Autocomplete HTTP ${response.status}`);
+    throw new ApiError(502, 'Places search failed', [{ detail: errBody.slice(0, 120) }]);
+  }
+
+  const data = await response.json();
+  const suggestions = Array.isArray(data?.suggestions) ? data.suggestions : [];
+
+  return suggestions
+    .map((item) => item?.placePrediction)
+    .filter(Boolean)
+    .map((p) => {
+      const mainText =
+        p.structuredFormat?.mainText?.text ||
+        p.text?.text ||
+        '';
+      const secondaryText =
+        p.structuredFormat?.secondaryText?.text ||
+        p.text?.text ||
+        '';
+      return {
+        placeId: p.placeId || '',
+        name: mainText,
+        address: secondaryText,
+        fullText: p.text?.text || mainText,
+        distanceMeters:
+          typeof p.distanceMeters === 'number' ? p.distanceMeters : null,
+      };
+    })
+    .filter((s) => s.placeId && s.name);
+};
+
+export const getPlaceDetails = async ({ placeId, sessionToken }) => {
+  const apiKey = requireServerKey();
+  const cacheKey = placeId;
+  const cached = getCached(placeDetailsCache, cacheKey);
+  if (cached) return cached;
+
+  const cleanId = encodeURIComponent(placeId.replace(/^places\//, ''));
+  const url = new URL(`${PLACES_DETAILS_BASE_URL}/${cleanId}`);
+  if (sessionToken) {
+    url.searchParams.set('sessionToken', sessionToken);
+  }
+
+  let response;
+  try {
+    response = await fetch(url.toString(), {
+      method: 'GET',
+      headers: {
+        'X-Goog-Api-Key': apiKey,
+        'X-Goog-FieldMask': 'id,displayName,formattedAddress,location',
+      },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch (_) {
+    throw new ApiError(502, 'Unable to reach Google Place Details service');
+  }
+
+  if (!response.ok) {
+    console.warn(`[MapsService] Place Details HTTP ${response.status}`);
+    throw new ApiError(502, 'Failed to fetch place details');
+  }
+
+  const data = await response.json();
+  const lat = Number(data?.location?.latitude);
+  const lng = Number(data?.location?.longitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    throw new ApiError(404, 'Place coordinates not available');
+  }
+
+  const result = {
+    placeId: data.id || placeId,
+    name: data.displayName?.text || data.formattedAddress || '',
+    formattedAddress: data.formattedAddress || data.displayName?.text || '',
+    latitude: lat,
+    longitude: lng,
+  };
+
+  setCached(placeDetailsCache, cacheKey, result, 10 * 60 * 1000);
+  return result;
+};
+
+const callRoutesApi = async ({
+  apiKey,
+  originLat,
+  originLng,
+  destLat,
+  destLng,
+  travelMode,
+  intermediates,
+  highQuality,
+}) => {
+  const body = {
+    origin: {
+      location: { latLng: { latitude: originLat, longitude: originLng } },
+    },
+    destination: {
+      location: { latLng: { latitude: destLat, longitude: destLng } },
+    },
+    travelMode,
+    routingPreference: 'TRAFFIC_AWARE',
+    computeAlternativeRoutes: false,
+    ...(highQuality ? { polylineQuality: 'HIGH_QUALITY' } : {}),
+    ...(Array.isArray(intermediates) && intermediates.length > 0
+      ? {
+          intermediates: intermediates.map((p) => ({
+            location: { latLng: { latitude: p.lat, longitude: p.lng } },
+          })),
+        }
+      : {}),
+  };
+
+  const response = await fetch(ROUTES_API_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Goog-Api-Key': apiKey,
+      'X-Goog-FieldMask':
+        'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.description',
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+
+  if (!response.ok) {
+    console.warn(`[MapsService] Routes API HTTP ${response.status}`);
+    return null;
+  }
+
+  const data = await response.json();
+  const firstRoute = Array.isArray(data?.routes) ? data.routes[0] : null;
+  const encodedPolyline = firstRoute?.polyline?.encodedPolyline || '';
+  if (!encodedPolyline) return null;
+
+  const distanceMeters = Number(firstRoute.distanceMeters || 0);
+  const durStr = String(firstRoute.duration || '0s');
+  const durationSeconds = durStr.endsWith('s')
+    ? parseInt(durStr.slice(0, -1), 10) || 0
+    : 0;
+
+  return {
+    encodedPolyline,
+    distanceMeters,
+    durationSeconds,
+    formattedDistance: `${(distanceMeters / 1000).toFixed(1)} km`,
+    formattedDuration: `${Math.max(1, Math.ceil(durationSeconds / 60))} min`,
+    routeDescription: firstRoute.description || '',
+    travelMode,
+  };
+};
+
+export const computeRoute = async ({
+  originLat,
+  originLng,
+  destLat,
+  destLng,
+  isBike = true,
+  highQuality = false,
+  intermediates = [],
+}) => {
+  assertNonZeroCoord(originLat, originLng, 'origin');
+  assertNonZeroCoord(destLat, destLng, 'destination');
+  const apiKey = requireServerKey();
+
+  const round = (n) => Number(n).toFixed(4);
+  const viaKey = (intermediates || []).map((p) => `${round(p.lat)},${round(p.lng)}`).join('|');
+  const cacheKey = `${round(originLat)},${round(originLng)}->${round(destLat)},${round(destLng)}|${isBike ? 'B' : 'D'}|${highQuality ? 'HQ' : 'OV'}|${viaKey}`;
+  const cached = getCached(routeCache, cacheKey);
+  if (cached) return cached;
+
+  const primaryMode = isBike ? 'TWO_WHEELER' : 'DRIVE';
+  let route = await callRoutesApi({
+    apiKey,
+    originLat,
+    originLng,
+    destLat,
+    destLng,
+    travelMode: primaryMode,
+    intermediates,
+    highQuality,
+  });
+
+  if (!route && isBike) {
+    route = await callRoutesApi({
+      apiKey,
+      originLat,
+      originLng,
+      destLat,
+      destLng,
+      travelMode: 'DRIVE',
+      intermediates,
+      highQuality,
+    });
+  }
+
+  if (!route) {
+    throw new ApiError(502, 'Could not calculate road route');
+  }
+
+  setCached(routeCache, cacheKey, route, 2 * 60 * 1000);
+  return route;
+};
+
+export const reverseGeocode = async ({ lat, lng }) => {
+  assertNonZeroCoord(lat, lng, 'location');
+  const apiKey = requireServerKey();
+
+  const cacheKey = `rev:${Number(lat).toFixed(4)},${Number(lng).toFixed(4)}`;
+  const cached = getCached(geocodeCache, cacheKey);
+  if (cached) return cached;
+
+  const url = new URL(GEOCODE_API_URL);
+  url.searchParams.set('latlng', `${lat},${lng}`);
+  url.searchParams.set('language', 'en');
+  url.searchParams.set('key', apiKey);
+
+  let response;
+  try {
+    response = await fetch(url.toString(), { signal: AbortSignal.timeout(TIMEOUT_MS) });
+  } catch (_) {
+    throw new ApiError(502, 'Unable to reach Google Geocoding service');
+  }
+
+  if (!response.ok) {
+    throw new ApiError(502, 'Reverse geocoding failed');
+  }
+
+  const data = await response.json();
+  if (data?.status === 'OK' && Array.isArray(data.results) && data.results.length > 0) {
+    const formattedAddress = String(data.results[0].formatted_address || '');
+    const parts = formattedAddress.split(',').map((s) => s.trim()).filter(Boolean);
+    const title = parts[0] || 'Pinned Location';
+    const subtitle = parts.slice(1).join(', ') || title;
+    const result = {
+      title,
+      subtitle,
+      formattedAddress,
+      latitude: Number(lat),
+      longitude: Number(lng),
+    };
+    setCached(geocodeCache, cacheKey, result, 5 * 60 * 1000);
+    return result;
+  }
+
+  return {
+    title: 'Pinned Location',
+    subtitle: `${Number(lat).toFixed(4)}, ${Number(lng).toFixed(4)}`,
+    formattedAddress: `${Number(lat).toFixed(4)}, ${Number(lng).toFixed(4)}`,
+    latitude: Number(lat),
+    longitude: Number(lng),
+  };
+};
+
+export const geocodeAddress = async ({ address, nearLat, nearLng }) => {
+  const apiKey = requireServerKey();
+  const cacheKey = `geo:${address.toLowerCase()}`;
+  const cached = getCached(geocodeCache, cacheKey);
+  if (cached) return cached;
+
+  const url = new URL(GEOCODE_API_URL);
+  url.searchParams.set('address', address);
+  url.searchParams.set('components', 'country:in');
+  url.searchParams.set('region', 'in');
+  url.searchParams.set('key', apiKey);
+
+  let response;
+  try {
+    response = await fetch(url.toString(), { signal: AbortSignal.timeout(TIMEOUT_MS) });
+  } catch (_) {
+    throw new ApiError(502, 'Unable to reach Google Geocoding service');
+  }
+
+  if (response.ok) {
+    const data = await response.json();
+    if (data?.status === 'OK' && Array.isArray(data.results) && data.results.length > 0) {
+      const first = data.results[0];
+      const loc = first?.geometry?.location;
+      const lat = Number(loc?.lat);
+      const lng = Number(loc?.lng);
+      if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0)) {
+        const result = {
+          formattedAddress: first.formatted_address || address,
+          latitude: lat,
+          longitude: lng,
+        };
+        setCached(geocodeCache, cacheKey, result, 10 * 60 * 1000);
+        return result;
+      }
+    }
+  }
+
+  // Fallback to Places Autocomplete (New) + Place Details for Indian POIs/landmarks
+  const suggestions = await autocompletePlaces({
+    input: address,
+    latitude: nearLat,
+    longitude: nearLng,
+  });
+  if (suggestions.length > 0) {
+    const details = await getPlaceDetails({ placeId: suggestions[0].placeId });
+    const result = {
+      formattedAddress: details.formattedAddress || address,
+      latitude: details.latitude,
+      longitude: details.longitude,
+    };
+    setCached(geocodeCache, cacheKey, result, 10 * 60 * 1000);
+    return result;
+  }
+
+  throw new ApiError(404, 'Could not resolve coordinates for this address');
+};

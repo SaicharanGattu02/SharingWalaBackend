@@ -1122,7 +1122,7 @@ model BikerTrip {
   organizerId        String                @map("organizer_id")
   title              String
   description        String                @db.Text
-  coverImageUrl      String?               @map("cover_image_url")
+  coverImageUrl      String?               @map("cover_image_url") @db.Text
   status             TripStatus            @default(PUBLISHED)
   startDate          DateTime              @map("start_date")
   endDate            DateTime              @map("end_date")

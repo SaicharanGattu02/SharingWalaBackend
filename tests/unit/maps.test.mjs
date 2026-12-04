@@ -1,0 +1,59 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  autocompleteSchema,
+  placeDetailsSchema,
+  reverseGeocodeSchema,
+  geocodeSchema,
+  computeRouteSchema,
+} from '../../src/modules/maps/maps.validation.js';
+
+test('maps autocomplete validation enforces input and coordinate bounds', () => {
+  assert.throws(() => autocompleteSchema.body.parse({ input: '' }));
+  assert.throws(() => autocompleteSchema.body.parse({ input: 'hyd', latitude: 95, longitude: 78 }));
+  assert.throws(() => autocompleteSchema.body.parse({ input: 'hyd', latitude: 17, longitude: -181 }));
+
+  const valid = autocompleteSchema.body.parse({
+    input: 'Hitech City',
+    sessionToken: '550e8400-e29b-41d4-a716-446655440000',
+    latitude: 17.4504,
+    longitude: 78.3809,
+  });
+  assert.equal(valid.input, 'Hitech City');
+  assert.equal(valid.radiusMeters, 50000);
+});
+
+test('maps place details and geocode validation check required fields', () => {
+  assert.throws(() => placeDetailsSchema.query.parse({ placeId: 'ab' }));
+  assert.ok(placeDetailsSchema.query.parse({ placeId: 'ChIJx9Lr6tqZyzsR' }));
+
+  assert.throws(() => reverseGeocodeSchema.query.parse({ lat: '91', lng: '78' }));
+  const rev = reverseGeocodeSchema.query.parse({ lat: '17.385', lng: '78.4867' });
+  assert.equal(rev.lat, 17.385);
+
+  assert.throws(() => geocodeSchema.query.parse({ address: 'a' }));
+  assert.ok(geocodeSchema.query.parse({ address: 'Gachibowli, Hyderabad' }));
+});
+
+test('maps computeRoute validation checks origin, destination, and intermediates', () => {
+  assert.throws(() =>
+    computeRouteSchema.body.parse({
+      originLat: 100,
+      originLng: 78.38,
+      destLat: 17.44,
+      destLng: 78.34,
+    })
+  );
+
+  const ok = computeRouteSchema.body.parse({
+    originLat: 17.4504,
+    originLng: 78.3809,
+    destLat: 17.4198,
+    destLng: 78.3444,
+    isBike: true,
+    highQuality: true,
+    intermediates: [{ lat: 17.4401, lng: 78.3489 }],
+  });
+  assert.equal(ok.isBike, true);
+  assert.equal(ok.intermediates.length, 1);
+});

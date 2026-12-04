@@ -39,6 +39,21 @@ const parseDateOrDefault = (raw, fallback) => {
   return Number.isNaN(d.getTime()) ? fallback : d;
 };
 
+const sanitizeCoverUrl = (raw) => {
+  const s = String(raw || '').trim();
+  if (!s) return DEFAULT_BIKE_COVER;
+  try {
+    const u = new URL(s);
+    if (u.hostname.includes('wikimedia.org') || u.hostname.includes('wikipedia.org')) {
+      u.search = '';
+    }
+    const clean = u.toString();
+    return clean.length <= 190 ? clean : DEFAULT_BIKE_COVER;
+  } catch (_) {
+    return s.length <= 190 ? s : DEFAULT_BIKE_COVER;
+  }
+};
+
 const DEFAULT_BIKE_COVER =
   'https://images.unsplash.com/photo-1558981806-ec527fa84c39?auto=format&fit=crop&w=900&q=80';
 const DEFAULT_AVATAR =
@@ -286,7 +301,7 @@ export const createBikerTrip = async (userId, data) => {
         organizerId: userId,
         title: data.title.trim(),
         description: (data.description || '').trim(),
-        coverImageUrl: data.coverImageUrl || DEFAULT_BIKE_COVER,
+        coverImageUrl: sanitizeCoverUrl(data.coverImageUrl),
         status: 'PUBLISHED',
         startDate,
         endDate,
@@ -363,11 +378,11 @@ export const createBikerTrip = async (userId, data) => {
     const conv = await tx.conversation.create({
       data: {
         type: 'TRIP_GROUP',
+        title: trip.title,
         bikerTripId: trip.id,
         participants: {
           create: {
             userId,
-            isAdmin: true,
           },
         },
       },
@@ -687,7 +702,6 @@ export const respondToBikerTripRequest = async (
           create: {
             conversationId: trip.conversation.id,
             userId: member.userId,
-            isAdmin: false,
           },
           update: { leftAt: null },
         });

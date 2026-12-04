@@ -13,6 +13,7 @@ import { userSosRouter } from '../modules/sos/sos.routes.js';
 import notificationRoutes from '../modules/notification/notification.routes.js';
 import parkingRoutes from '../modules/parking/parking.routes.js';
 import walaAiRoutes from '../modules/wala_ai/wala_ai.routes.js';
+import mapsRoutes from '../modules/maps/maps.routes.js';
 
 const router = Router();
 
@@ -65,6 +66,10 @@ router.use('/support', supportRoutes);
 
 // 🌐 Public website data (aggregate, privacy-safe)
 router.use('/public', publicRoutes);
+
+// 🗺️ Google Maps Platform Proxy (Places, Geocoding, Routes)
+router.use('/common/maps', mapsRoutes);
+router.use('/maps', mapsRoutes);
 
 // 📢 Common Banners & Dynamic App Configuration
 router.use('/common', commonRoutes);

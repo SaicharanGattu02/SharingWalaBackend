@@ -49,6 +49,9 @@ export const env = {
     otpLength: parseInt(process.env.MSG91_OTP_LENGTH || '6', 10),
   },
   corsOrigin: process.env.CORS_ORIGIN || '*',
+  googleMaps: {
+    serverApiKey: (process.env.GOOGLE_MAPS_SERVER_API_KEY || '').trim(),
+  },
   // Public support channels shown in the app. Leave a value empty and the app hides that option.
   // Phone numbers in international format, e.g. +919000000000.
   support: {
