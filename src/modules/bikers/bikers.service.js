@@ -65,8 +65,13 @@ const tripInclude = {
       id: true,
       displayName: true,
       avatarUrl: true,
-      trustScore: true,
-      isVerified: true,
+      phoneVerifiedAt: true,
+      driverProfile: {
+        select: {
+          verificationStatus: true,
+          averageRating: true,
+        },
+      },
     },
   },
   requirements: true,
@@ -134,8 +139,10 @@ const serializeBikerTrip = (trip, currentUserId = null) => {
     organizerId: trip.organizerId,
     organizerName: trip.organizer?.displayName || 'Biker',
     organizerAvatar: trip.organizer?.avatarUrl || DEFAULT_AVATAR,
-    organizerRating: Number(trip.organizer?.trustScore || 4.8),
-    isVerified: Boolean(trip.organizer?.isVerified),
+    organizerRating: Number(trip.organizer?.driverProfile?.averageRating || 4.8),
+    isVerified:
+      trip.organizer?.driverProfile?.verificationStatus === 'APPROVED' ||
+      Boolean(trip.organizer?.phoneVerifiedAt),
     title: trip.title,
     description: trip.description,
     coverImageUrl: trip.coverImageUrl || DEFAULT_BIKE_COVER,
