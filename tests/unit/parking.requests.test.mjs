@@ -6,6 +6,7 @@ import {
   bookSlot,
   cancelBooking,
   getSlotAvailability,
+  getSlotBookings,
   listNearbySlots,
   rejectBooking,
 } from '../../src/modules/parking/parking.service.js';
@@ -310,6 +311,75 @@ test('accepted booking marks that time unavailable in listNearbySlots and getSlo
   } finally {
     prisma.parkingSlot.findMany = prevSlotFindMany;
     prisma.parkingSlot.findUnique = prevSlotFindUnique;
+    prisma.parkingBooking.findMany = prevBookingFindMany;
+  }
+});
+
+test('getSlotBookings supports dynamic type filtering and pagination', async () => {
+  const slot = makeSlot();
+  const prevSlotFindUnique = prisma.parkingSlot.findUnique;
+  const prevBookingCount = prisma.parkingBooking.count;
+  const prevBookingFindMany = prisma.parkingBooking.findMany;
+
+  const seenWhere = [];
+  const seenPaging = [];
+
+  prisma.parkingSlot.findUnique = async () => slot;
+  prisma.parkingBooking.count = async ({ where }) => {
+    if (where?.status === 'PENDING') return 3;
+    if (where?.status === 'CONFIRMED') return 2;
+    if (where?.status === 'COMPLETED') return 1;
+    if (where?.status?.in) return 4;
+    return 10;
+  };
+  prisma.parkingBooking.findMany = async ({ where, skip, take }) => {
+    seenWhere.push(where);
+    seenPaging.push({ skip, take });
+    return [
+      {
+        id: 'bk_req_1',
+        slotId: slot.id,
+        slot,
+        userId: 'driver_1',
+        user: { id: 'driver_1', displayName: 'Driver', avatarUrl: null },
+        vehicleType: 'car',
+        bookingDate: new Date(Date.now() + 2 * HOUR_MS),
+        durationHours: 2,
+        endAt: new Date(Date.now() + 4 * HOUR_MS),
+        pricePerHour: 50,
+        totalAmount: 100,
+        status: 'PENDING',
+        createdAt: new Date(),
+      },
+    ];
+  };
+
+  try {
+    const res = await getSlotBookings(slot.ownerId, slot.id, {
+      type: 'requests',
+      page: '2',
+      limit: '2',
+    });
+    assert.equal(seenWhere[0].status, 'PENDING');
+    assert.deepEqual(seenPaging[0], { skip: 2, take: 2 });
+    assert.equal(res.bookings.length, 1);
+    assert.deepEqual(res.pagination, {
+      page: 2,
+      limit: 2,
+      total: 3,
+      totalPages: 2,
+      hasMore: false,
+    });
+    assert.deepEqual(res.counts, {
+      all: 10,
+      requests: 3,
+      active: 2,
+      past: 1,
+      cancelled: 4,
+    });
+  } finally {
+    prisma.parkingSlot.findUnique = prevSlotFindUnique;
+    prisma.parkingBooking.count = prevBookingCount;
     prisma.parkingBooking.findMany = prevBookingFindMany;
   }
 });

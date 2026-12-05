@@ -844,21 +844,82 @@ export const getMyBookings = async (userId) => {
   return bookings.map((b) => formatBooking(b, now));
 };
 
-/** Bookings on one of the owner's slots: who parks when, and what they pay. */
-export const getSlotBookings = async (userId, slotId) => {
+/** Bookings on one of the owner's slots with dynamic `type` filtering & pagination. */
+export const getSlotBookings = async (userId, slotId, query = {}) => {
   const slot = await prisma.parkingSlot.findUnique({ where: { id: slotId } });
   if (!slot) throw new ApiError(404, 'Parking slot not found');
   if (slot.ownerId !== userId) {
     throw new ApiError(404, 'Parking slot not found, or it is not yours.');
   }
-  const bookings = await prisma.parkingBooking.findMany({
-    where: { slotId },
-    include: bookingInclude,
-    orderBy: { bookingDate: 'desc' },
-    take: 100,
-  });
+
+  const rawType = String(query?.type || 'all').trim().toLowerCase();
+  const type = ['all', 'requests', 'active', 'past', 'cancelled'].includes(rawType)
+    ? rawType
+    : rawType === 'pending'
+    ? 'requests'
+    : rawType === 'live'
+    ? 'active'
+    : rawType === 'completed'
+    ? 'past'
+    : rawType === 'rejected'
+    ? 'cancelled'
+    : 'all';
+
+  const page = Math.max(1, Number.parseInt(query?.page, 10) || 1);
+  const limit = Math.min(50, Math.max(1, Number.parseInt(query?.limit, 10) || 15));
+  const skip = (page - 1) * limit;
+
+  const typeWhere =
+    type === 'requests'
+      ? { status: 'PENDING' }
+      : type === 'active'
+      ? { status: 'CONFIRMED' }
+      : type === 'past'
+      ? { status: 'COMPLETED' }
+      : type === 'cancelled'
+      ? { status: { in: ['CANCELLED', 'REJECTED'] } }
+      : {};
+
+  const where = { slotId, ...typeWhere };
+
+  const [total, bookings, allCount, requestsCount, activeCount, pastCount, cancelledCount] =
+    await Promise.all([
+      prisma.parkingBooking.count({ where }),
+      prisma.parkingBooking.findMany({
+        where,
+        include: bookingInclude,
+        orderBy: { bookingDate: 'desc' },
+        skip,
+        take: limit,
+      }),
+      prisma.parkingBooking.count({ where: { slotId } }),
+      prisma.parkingBooking.count({ where: { slotId, status: 'PENDING' } }),
+      prisma.parkingBooking.count({ where: { slotId, status: 'CONFIRMED' } }),
+      prisma.parkingBooking.count({ where: { slotId, status: 'COMPLETED' } }),
+      prisma.parkingBooking.count({
+        where: { slotId, status: { in: ['CANCELLED', 'REJECTED'] } },
+      }),
+    ]);
+
   const now = new Date();
-  return bookings.map((b) => formatBooking(b, now));
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  return {
+    bookings: bookings.map((b) => formatBooking(b, now)),
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages,
+      hasMore: page < totalPages,
+    },
+    counts: {
+      all: allCount,
+      requests: requestsCount,
+      active: activeCount,
+      past: pastCount,
+      cancelled: cancelledCount,
+    },
+  };
 };
 
 /**

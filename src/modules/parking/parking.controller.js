@@ -49,8 +49,17 @@ export const bookSlot = asyncHandler(async (req, res) => {
 });
 
 export const getSlotBookings = asyncHandler(async (req, res) => {
-  const bookings = await parkingService.getSlotBookings(req.user.id, req.params.id);
-  res.status(200).json(new ApiResponse(200, bookings, 'Slot bookings fetched'));
+  const result = await parkingService.getSlotBookings(
+    req.user.id,
+    req.params.id,
+    req.query
+  );
+  res.status(200).json(
+    new ApiResponse(200, result.bookings, 'Slot bookings fetched', {
+      pagination: result.pagination,
+      counts: result.counts,
+    })
+  );
 });
 
 export const getExtensionOptions = asyncHandler(async (req, res) => {
