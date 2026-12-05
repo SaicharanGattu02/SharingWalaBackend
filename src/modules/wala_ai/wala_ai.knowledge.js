@@ -49,7 +49,7 @@ export const SHARINGWALA_KB = [
   {
     id: 'parking_book',
     title: 'Park Your Vehicle (Find & Book Parking)',
-    keywords: ['park', 'parking', 'find parking', 'book parking', 'parking near', 'garage', 'spot'],
+    keywords: ['park', 'parking', 'find parking', 'book parking', 'parking near', 'garage', 'spot', 'vacate'],
     route: '/parking/find',
     routeLabel: 'Find Parking',
     steps: [
@@ -58,7 +58,7 @@ export const SHARINGWALA_KB = [
       'Select a slot, choose an Hourly, Weekly, or Monthly plan (with automatic discounts on weekly/monthly), check the total amount, and tap Book space.',
       'Use the in-app Call button on the details page to contact the host without sharing phone numbers.',
     ],
-    notes: 'You can view or cancel active parking bookings anytime in My Parking.',
+    notes: 'You can cancel upcoming parking bookings or vacate an active parking space anytime in My Parking.',
   },
   {
     id: 'stranger_mode',

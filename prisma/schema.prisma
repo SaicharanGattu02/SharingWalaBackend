@@ -1349,6 +1349,10 @@ model ParkingBooking {
   extensionAmount Decimal            @default(0) @map("extension_amount") @db.Decimal(10, 2)
   /// When the "ends in 10 minutes" reminder went out; cleared on extension.
   reminderSentAt  DateTime?          @map("reminder_sent_at")
+  /// When the vehicle vacated the space (driver vacate or owner mark-vacated).
+  vacatedAt       DateTime?          @map("vacated_at")
+  /// Who recorded the vacate: 'driver' or 'owner'.
+  vacatedBy       String?            @map("vacated_by")
   createdAt     DateTime             @default(now()) @map("created_at")
   updatedAt     DateTime             @updatedAt @map("updated_at")
 

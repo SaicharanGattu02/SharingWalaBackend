@@ -2,6 +2,7 @@ import { Server } from 'socket.io';
 import jwt from 'jsonwebtoken';
 import { env } from './env.js';
 import { prisma } from './db.js';
+import { slugifyDisplayName } from '../modules/user/username.utils.js';
 
 let ioInstance = null;
 
@@ -93,9 +94,10 @@ export const initSocket = (httpServer) => {
           return next(new Error('Invalid token: User no longer exists'));
         }
         // Fallback for mock/dev users in non-production only
+        const fallbackSlug = slugifyDisplayName(decoded.displayName);
         user = {
           id: decoded.userId,
-          username: decoded.username || `user_${String(decoded.userId).slice(-6)}`,
+          username: decoded.username || fallbackSlug || `user_${String(decoded.userId).slice(-6)}`,
           displayName: decoded.displayName || decoded.username || 'SharingWala User',
           avatarUrl: decoded.avatarUrl || null,
           status: 'ACTIVE',

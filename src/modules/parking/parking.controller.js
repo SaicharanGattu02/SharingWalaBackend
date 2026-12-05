@@ -63,6 +63,11 @@ export const extendBooking = asyncHandler(async (req, res) => {
   res.status(200).json(new ApiResponse(200, booking, `Parking extended by ${req.body.hours} hr`));
 });
 
+export const vacateBooking = asyncHandler(async (req, res) => {
+  const booking = await parkingService.vacateBooking(req.user.id, req.params.id);
+  res.status(200).json(new ApiResponse(200, booking, 'Parking space vacated'));
+});
+
 export const cancelBooking = asyncHandler(async (req, res) => {
   const booking = await parkingService.cancelBooking(req.user.id, req.params.id);
   res.status(200).json(new ApiResponse(200, booking, 'Booking cancelled'));

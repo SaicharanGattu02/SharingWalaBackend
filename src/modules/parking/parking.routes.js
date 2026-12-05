@@ -22,6 +22,7 @@ router.delete('/slots/:id', parkingController.deleteSlot);
 
 router.get('/my-bookings', parkingController.getMyBookings);
 router.post('/bookings', validate(bookSlotSchema), parkingController.bookSlot);
+router.post('/bookings/:id/vacate', parkingController.vacateBooking);
 router.post('/bookings/:id/cancel', parkingController.cancelBooking);
 router.get('/bookings/:id/extension-options', parkingController.getExtensionOptions);
 router.post('/bookings/:id/extend', validate(extendBookingSchema), parkingController.extendBooking);
