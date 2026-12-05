@@ -70,8 +70,10 @@ export const submitParkingKycSchema = {
       .string()
       .trim()
       .transform((v) => v.replace(/[\s-]+/g, ''))
-      .refine((v) => /^\d{12}$/.test(v), 'Enter a valid 12-digit Aadhaar number'),
-    aadhaarPhotoUrl: z.string().trim().min(1, 'Aadhaar photo is required'),
+      .refine((v) => v === '' || /^\d{12}$/.test(v), 'Enter a valid 12-digit Aadhaar number')
+      .optional()
+      .default(''),
+    aadhaarPhotoUrl: z.string().trim().optional().default(''),
     selfieUrl: z.string().trim().min(1, 'Profile selfie is required'),
     phone: z.string().trim().optional(),
   }),

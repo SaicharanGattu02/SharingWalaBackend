@@ -23,8 +23,16 @@ const customerSelect = {
     displayName: true,
     avatarUrl: true,
     parkingKyc: { select: { status: true } },
+    driverProfile: { select: { verificationStatus: true, licenseNumber: true } },
   },
 };
+
+const hasSubmittedDrivingLicense = (driver) =>
+  Boolean(driver && driver.licenseNumber && !String(driver.licenseNumber).startsWith('DL_'));
+
+const hasReusableDrivingLicense = (driver) =>
+  hasSubmittedDrivingLicense(driver) &&
+  (driver.verificationStatus === 'APPROVED' || driver.verificationStatus === 'PENDING');
 
 const saveParkingKycImage = (rawInput, prefix, userId) => {
   if (!rawInput || typeof rawInput !== 'string') return rawInput;
@@ -61,40 +69,123 @@ const saveParkingKycImage = (rawInput, prefix, userId) => {
 
 const maskAadhaar = (aadhaar) => {
   const digits = String(aadhaar || '').replace(/\D/g, '');
+  if (!digits) return null;
   if (digits.length < 4) return 'XXXX';
   return `XXXX XXXX ${digits.slice(-4)}`;
 };
 
-const formatParkingKyc = (user, kyc) => {
+const formatParkingKyc = (user, kyc, driverProfile = user?.driverProfile) => {
   const phoneVerified = Boolean(user?.phoneVerifiedAt) || Boolean(kyc?.phoneVerified);
-  if (!kyc) {
+  const dlSubmitted = hasSubmittedDrivingLicense(driverProfile);
+  const dlStatus = dlSubmitted ? driverProfile.verificationStatus : null;
+  const aadhaarOptional = hasReusableDrivingLicense(driverProfile);
+  const maskedAadhaar = kyc?.aadhaarNumber ? maskAadhaar(kyc.aadhaarNumber) : null;
+  const last4 = kyc?.aadhaarNumber ? String(kyc.aadhaarNumber).replace(/\D/g, '').slice(-4) : '';
+
+  if (kyc?.status === 'APPROVED') {
     return {
-      verificationStatus: 'NOT_APPLIED',
+      id: kyc.id,
+      verificationStatus: 'APPROVED',
+      isApproved: true,
+      verificationSource: 'PARKING_KYC',
+      hasDrivingLicense: dlSubmitted,
+      drivingLicenseStatus: dlStatus,
+      drivingLicenseNumber: dlSubmitted ? driverProfile.licenseNumber : null,
+      aadhaarOptional: true,
+      phone: kyc.phone || user?.phone || '',
+      phoneVerified: Boolean(user?.phoneVerifiedAt) && kyc.phoneVerified,
+      aadhaarNumber: maskedAadhaar,
+      aadhaarLast4: last4 || null,
+      aadhaarPhotoUrl: kyc.aadhaarPhotoUrl ? toAbsoluteUrl(kyc.aadhaarPhotoUrl) : null,
+      selfieUrl: kyc.selfieUrl ? toAbsoluteUrl(kyc.selfieUrl) : null,
+      rejectedReason: kyc.rejectedReason || null,
+      verifiedAt: kyc.verifiedAt || null,
+      submittedAt: kyc.updatedAt || kyc.createdAt || null,
+    };
+  }
+
+  if (dlSubmitted && dlStatus === 'APPROVED') {
+    return {
+      id: kyc?.id || null,
+      verificationStatus: 'APPROVED',
+      isApproved: true,
+      verificationSource: 'DRIVING_LICENSE',
+      hasDrivingLicense: true,
+      drivingLicenseStatus: 'APPROVED',
+      drivingLicenseNumber: driverProfile.licenseNumber,
+      aadhaarOptional: true,
+      phone: kyc?.phone || user?.phone || '',
+      phoneVerified,
+      aadhaarNumber: maskedAadhaar,
+      aadhaarLast4: last4 || null,
+      aadhaarPhotoUrl: kyc?.aadhaarPhotoUrl ? toAbsoluteUrl(kyc.aadhaarPhotoUrl) : null,
+      selfieUrl: kyc?.selfieUrl ? toAbsoluteUrl(kyc.selfieUrl) : null,
+      rejectedReason: null,
+      verifiedAt: driverProfile.verifiedAt || null,
+      submittedAt: driverProfile.updatedAt || driverProfile.createdAt || null,
+    };
+  }
+
+  if (kyc) {
+    return {
+      id: kyc.id,
+      verificationStatus: kyc.status,
       isApproved: false,
+      verificationSource: 'PARKING_KYC',
+      hasDrivingLicense: dlSubmitted,
+      drivingLicenseStatus: dlStatus,
+      drivingLicenseNumber: dlSubmitted ? driverProfile.licenseNumber : null,
+      aadhaarOptional,
+      phone: kyc.phone || user?.phone || '',
+      phoneVerified: Boolean(user?.phoneVerifiedAt) && kyc.phoneVerified,
+      aadhaarNumber: maskedAadhaar,
+      aadhaarLast4: last4 || null,
+      aadhaarPhotoUrl: kyc.aadhaarPhotoUrl ? toAbsoluteUrl(kyc.aadhaarPhotoUrl) : null,
+      selfieUrl: kyc.selfieUrl ? toAbsoluteUrl(kyc.selfieUrl) : null,
+      rejectedReason: kyc.rejectedReason || null,
+      verifiedAt: kyc.verifiedAt || null,
+      submittedAt: kyc.updatedAt || kyc.createdAt || null,
+    };
+  }
+
+  if (dlSubmitted && (dlStatus === 'PENDING' || dlStatus === 'REJECTED' || dlStatus === 'SUSPENDED')) {
+    return {
+      verificationStatus: dlStatus,
+      isApproved: false,
+      verificationSource: 'DRIVING_LICENSE',
+      hasDrivingLicense: true,
+      drivingLicenseStatus: dlStatus,
+      drivingLicenseNumber: driverProfile.licenseNumber,
+      aadhaarOptional: dlStatus === 'PENDING',
       phone: user?.phone || '',
       phoneVerified,
       aadhaarNumber: null,
       aadhaarLast4: null,
       aadhaarPhotoUrl: null,
       selfieUrl: null,
-      rejectedReason: null,
+      rejectedReason: driverProfile.rejectedReason || null,
       verifiedAt: null,
-      submittedAt: null,
+      submittedAt: driverProfile.updatedAt || driverProfile.createdAt || null,
     };
   }
+
   return {
-    id: kyc.id,
-    verificationStatus: kyc.status,
-    isApproved: kyc.status === 'APPROVED',
-    phone: kyc.phone || user?.phone || '',
-    phoneVerified: Boolean(user?.phoneVerifiedAt) && kyc.phoneVerified,
-    aadhaarNumber: maskAadhaar(kyc.aadhaarNumber),
-    aadhaarLast4: String(kyc.aadhaarNumber || '').slice(-4),
-    aadhaarPhotoUrl: kyc.aadhaarPhotoUrl ? toAbsoluteUrl(kyc.aadhaarPhotoUrl) : null,
-    selfieUrl: kyc.selfieUrl ? toAbsoluteUrl(kyc.selfieUrl) : null,
-    rejectedReason: kyc.rejectedReason || null,
-    verifiedAt: kyc.verifiedAt || null,
-    submittedAt: kyc.updatedAt || kyc.createdAt || null,
+    verificationStatus: 'NOT_APPLIED',
+    isApproved: false,
+    verificationSource: null,
+    hasDrivingLicense: dlSubmitted,
+    drivingLicenseStatus: dlStatus,
+    drivingLicenseNumber: dlSubmitted ? driverProfile.licenseNumber : null,
+    aadhaarOptional: false,
+    phone: user?.phone || '',
+    phoneVerified,
+    aadhaarNumber: null,
+    aadhaarLast4: null,
+    aadhaarPhotoUrl: null,
+    selfieUrl: null,
+    rejectedReason: null,
+    verifiedAt: null,
+    submittedAt: null,
   };
 };
 
@@ -106,10 +197,20 @@ export const getParkingKycStatus = async (userId) => {
       phone: true,
       phoneVerifiedAt: true,
       parkingKyc: true,
+      driverProfile: {
+        select: {
+          licenseNumber: true,
+          verificationStatus: true,
+          verifiedAt: true,
+          rejectedReason: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      },
     },
   });
   if (!user) throw new ApiError(404, 'User not found');
-  return formatParkingKyc(user, user.parkingKyc);
+  return formatParkingKyc(user, user.parkingKyc, user.driverProfile);
 };
 
 export const sendParkingKycPhoneOtp = async (userId, { phone }) => {
@@ -145,7 +246,22 @@ export const verifyParkingKycPhoneOtp = async (userId, { phone, otp, reqId }) =>
 export const submitParkingKyc = async (userId, payload) => {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { id: true, phone: true, phoneVerifiedAt: true, parkingKyc: true },
+    select: {
+      id: true,
+      phone: true,
+      phoneVerifiedAt: true,
+      parkingKyc: true,
+      driverProfile: {
+        select: {
+          licenseNumber: true,
+          verificationStatus: true,
+          verifiedAt: true,
+          rejectedReason: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      },
+    },
   });
   if (!user) throw new ApiError(404, 'User not found');
 
@@ -159,19 +275,38 @@ export const submitParkingKyc = async (userId, payload) => {
     );
   }
 
+  const dlSubmitted = hasSubmittedDrivingLicense(user.driverProfile);
   if (user.parkingKyc?.status === 'APPROVED') {
     return {
-      ...formatParkingKyc(user, user.parkingKyc),
+      ...formatParkingKyc(user, user.parkingKyc, user.driverProfile),
       message: 'Your Parking KYC is already verified and active.',
     };
   }
+  if (dlSubmitted && user.driverProfile.verificationStatus === 'APPROVED') {
+    return {
+      ...formatParkingKyc(user, user.parkingKyc, user.driverProfile),
+      message: 'Your identity is already verified via your approved Driving License.',
+    };
+  }
 
+  const aadhaarOptional = hasReusableDrivingLicense(user.driverProfile);
   const aadhaarNumber = String(payload.aadhaarNumber || '').replace(/\D/g, '');
-  if (!/^\d{12}$/.test(aadhaarNumber)) {
+  const rawAadhaarPhoto = String(payload.aadhaarPhotoUrl || '').trim();
+
+  if (!aadhaarOptional) {
+    if (!/^\d{12}$/.test(aadhaarNumber)) {
+      throw new ApiError(400, 'Enter a valid 12-digit Aadhaar number');
+    }
+    if (!rawAadhaarPhoto) {
+      throw new ApiError(400, 'Aadhaar photo is required');
+    }
+  } else if (aadhaarNumber.length > 0 && !/^\d{12}$/.test(aadhaarNumber)) {
     throw new ApiError(400, 'Enter a valid 12-digit Aadhaar number');
   }
 
-  const aadhaarPhotoUrl = saveParkingKycImage(payload.aadhaarPhotoUrl, 'aadhaar', userId);
+  const aadhaarPhotoUrl = rawAadhaarPhoto
+    ? saveParkingKycImage(rawAadhaarPhoto, 'aadhaar', userId)
+    : '';
   const selfieUrl = saveParkingKycImage(payload.selfieUrl, 'selfie', userId);
 
   const saved = await prisma.parkingKyc.upsert({
@@ -199,14 +334,16 @@ export const submitParkingKyc = async (userId, payload) => {
   });
 
   return {
-    ...formatParkingKyc(user, saved),
-    message: 'Aadhaar photo and selfie submitted! Your Parking KYC is under admin review.',
+    ...formatParkingKyc(user, saved, user.driverProfile),
+    message: rawAadhaarPhoto
+      ? 'Aadhaar photo and selfie submitted! Your Parking KYC is under admin review.'
+      : 'Profile selfie submitted! Your Parking KYC is under admin review (Driving License already on file).',
   };
 };
 
 /**
  * Ensures the driver has an approved Parking KYC (Aadhaar, live selfie, and
- * verified phone) before booking a parking space.
+ * verified phone) OR an already-approved Rider Driving License before booking.
  */
 export const ensureParkingKycApproved = async (db, userId) => {
   const user = await db.user.findUnique({
@@ -216,20 +353,46 @@ export const ensureParkingKycApproved = async (db, userId) => {
       parkingKyc: {
         select: { status: true, rejectedReason: true, phoneVerified: true },
       },
+      driverProfile: {
+        select: {
+          licenseNumber: true,
+          verificationStatus: true,
+          rejectedReason: true,
+        },
+      },
     },
   });
 
   const kyc = user?.parkingKyc;
-  if (!kyc || !user?.phoneVerifiedAt) {
+  const dl = user?.driverProfile;
+  const dlSubmitted = hasSubmittedDrivingLicense(dl);
+
+  if (!user?.phoneVerifiedAt) {
     throw new ApiError(
       400,
-      'Please complete Parking KYC (Aadhaar photo, live selfie, and verified mobile number) before booking a space.',
+      'Please verify your mobile number and complete Parking KYC before booking a space.',
       [],
       '',
       'PARKING_KYC_REQUIRED'
     );
   }
-  if (kyc.status === 'PENDING') {
+
+  if (kyc?.status === 'APPROVED' || (dlSubmitted && dl.verificationStatus === 'APPROVED')) {
+    return;
+  }
+
+  if (kyc?.status === 'SUSPENDED' || (dlSubmitted && dl.verificationStatus === 'SUSPENDED')) {
+    const reason = kyc?.rejectedReason || dl?.rejectedReason;
+    throw new ApiError(
+      400,
+      reason ? `Your Parking KYC is suspended: ${reason}` : 'Your Parking KYC is currently suspended.',
+      [],
+      '',
+      'PARKING_KYC_SUSPENDED'
+    );
+  }
+
+  if (kyc?.status === 'PENDING') {
     throw new ApiError(
       400,
       'Your Parking KYC is currently under admin review. You can park once approved.',
@@ -238,28 +401,37 @@ export const ensureParkingKycApproved = async (db, userId) => {
       'PARKING_KYC_PENDING'
     );
   }
-  if (kyc.status === 'REJECTED') {
+
+  if (!kyc && dlSubmitted && dl.verificationStatus === 'PENDING') {
     throw new ApiError(
       400,
-      kyc.rejectedReason
-        ? `Your Parking KYC was rejected: ${kyc.rejectedReason}`
+      'Your Driving License KYC is currently under admin review. You can park once approved — no need to upload Aadhaar separately.',
+      [],
+      '',
+      'PARKING_KYC_PENDING'
+    );
+  }
+
+  if (kyc?.status === 'REJECTED' || (!kyc && dlSubmitted && dl.verificationStatus === 'REJECTED')) {
+    const reason = kyc?.rejectedReason || dl?.rejectedReason;
+    throw new ApiError(
+      400,
+      reason
+        ? `Your Parking KYC was rejected: ${reason}`
         : 'Your Parking KYC was rejected. Please re-submit your documents.',
       [],
       '',
       'PARKING_KYC_REJECTED'
     );
   }
-  if (kyc.status === 'SUSPENDED') {
-    throw new ApiError(
-      400,
-      kyc.rejectedReason
-        ? `Your Parking KYC is suspended: ${kyc.rejectedReason}`
-        : 'Your Parking KYC is currently suspended.',
-      [],
-      '',
-      'PARKING_KYC_SUSPENDED'
-    );
-  }
+
+  throw new ApiError(
+    400,
+    'Please complete Parking KYC (Driving License or Aadhaar + live selfie, and verified mobile number) before booking a space.',
+    [],
+    '',
+    'PARKING_KYC_REQUIRED'
+  );
 };
 
 const toRadians = (deg) => (deg * Math.PI) / 180;
@@ -431,7 +603,10 @@ const formatBooking = (booking, now = new Date()) => {
     customerId: booking.userId || booking.user?.id || null,
     customerName: booking.user?.displayName || null,
     customerAvatar: booking.user?.avatarUrl ? toAbsoluteUrl(booking.user.avatarUrl) : null,
-    customerKycVerified: booking.user?.parkingKyc?.status === 'APPROVED',
+    customerKycVerified:
+      booking.user?.parkingKyc?.status === 'APPROVED' ||
+      (hasSubmittedDrivingLicense(booking.user?.driverProfile) &&
+        booking.user?.driverProfile?.verificationStatus === 'APPROVED'),
     latitude: slot ? Number(slot.latitude) : 0,
     longitude: slot ? Number(slot.longitude) : 0,
     vehicleType: booking.vehicleType,

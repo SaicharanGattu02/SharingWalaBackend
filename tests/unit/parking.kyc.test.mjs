@@ -126,3 +126,95 @@ test('submitParkingKyc blocks users without a verified phone number', async () =
     prisma.user.findUnique = prevFind;
   }
 });
+
+test('Driving License KYC is reused for Parking and makes Aadhaar optional', async () => {
+  // Optional empty Aadhaar parses cleanly; invalid non-empty still fails
+  const parsedEmpty = submitParkingKycSchema.body.parse({
+    selfieUrl: '/uploads/s.jpg',
+  });
+  assert.equal(parsedEmpty.aadhaarNumber, '');
+  assert.equal(parsedEmpty.aadhaarPhotoUrl, '');
+
+  const mkDb = (userRow) => ({
+    user: { findUnique: async () => userRow },
+  });
+
+  // Approved Rider Driving License passes Parking KYC check immediately
+  await ensureParkingKycApproved(
+    mkDb({
+      phoneVerifiedAt: new Date(),
+      parkingKyc: null,
+      driverProfile: { licenseNumber: 'TS0920251234567', verificationStatus: 'APPROVED' },
+    }),
+    'u_dl_approved'
+  );
+
+  // Placeholder DL_ profile does NOT bypass Parking KYC
+  await assert.rejects(
+    () =>
+      ensureParkingKycApproved(
+        mkDb({
+          phoneVerifiedAt: new Date(),
+          parkingKyc: null,
+          driverProfile: { licenseNumber: 'DL_abc123', verificationStatus: 'PENDING' },
+        }),
+        'u_dl_placeholder'
+      ),
+    (e) => e.statusCode === 400 && e.code === 'PARKING_KYC_REQUIRED'
+  );
+
+  // Real pending Driving License surfaces PARKING_KYC_PENDING (no duplicate Aadhaar ask)
+  await assert.rejects(
+    () =>
+      ensureParkingKycApproved(
+        mkDb({
+          phoneVerifiedAt: new Date(),
+          parkingKyc: null,
+          driverProfile: { licenseNumber: 'TS0920251234567', verificationStatus: 'PENDING' },
+        }),
+        'u_dl_pending'
+      ),
+    (e) => e.statusCode === 400 && e.code === 'PARKING_KYC_PENDING'
+  );
+
+  // getParkingKycStatus exposes verificationSource = DRIVING_LICENSE & aadhaarOptional = true
+  const prevFind = prisma.user.findUnique;
+  const prevUpsert = prisma.parkingKyc.upsert;
+  try {
+    prisma.user.findUnique = async () => ({
+      id: 'u_dl',
+      phone: '+919876543210',
+      phoneVerifiedAt: new Date(),
+      parkingKyc: null,
+      driverProfile: {
+        licenseNumber: 'TS0920251234567',
+        verificationStatus: 'PENDING',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    });
+    const status = await getParkingKycStatus('u_dl');
+    assert.equal(status.verificationStatus, 'PENDING');
+    assert.equal(status.hasDrivingLicense, true);
+    assert.equal(status.verificationSource, 'DRIVING_LICENSE');
+    assert.equal(status.aadhaarOptional, true);
+
+    let upsertedData = null;
+    prisma.parkingKyc.upsert = async ({ create }) => {
+      upsertedData = create;
+      return { id: 'p_1', status: 'PENDING', createdAt: new Date(), updatedAt: new Date(), ...create };
+    };
+    const submitted = await submitParkingKyc('u_dl', {
+      aadhaarNumber: '',
+      aadhaarPhotoUrl: '',
+      selfieUrl: '/uploads/s.jpg',
+    });
+    assert.equal(upsertedData.aadhaarNumber, '');
+    assert.equal(upsertedData.aadhaarPhotoUrl, '');
+    assert.equal(submitted.aadhaarOptional, true);
+    assert.equal(submitted.aadhaarNumber, null);
+  } finally {
+    prisma.user.findUnique = prevFind;
+    prisma.parkingKyc.upsert = prevUpsert;
+  }
+});
