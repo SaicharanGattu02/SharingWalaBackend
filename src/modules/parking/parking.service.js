@@ -491,10 +491,18 @@ export const listNearbySlots = async ({ lat, lng, query, vehicleType }) => {
   const userLng = lng !== undefined && lng !== '' ? Number(lng) : null;
   const q = String(query || '').trim().toLowerCase();
   const vt = String(vehicleType || '').trim().toLowerCase();
+  const now = new Date();
 
   const slots = await prisma.parkingSlot.findMany({
     include: {
       owner: ownerSelect,
+      bookings: {
+        where: {
+          status: 'CONFIRMED',
+          bookingDate: { lte: now },
+        },
+        select: { bookingDate: true, durationHours: true, endAt: true },
+      },
     },
     orderBy: [{ isAvailable: 'desc' }, { createdAt: 'desc' }],
   });
@@ -511,7 +519,18 @@ export const listNearbySlots = async ({ lat, lng, query, vehicleType }) => {
       }
       return true;
     })
-    .map((slot) => formatSlot(slot, userLat, userLng));
+    .map((slot) => {
+      const activeBookings = (slot.bookings || []).filter((b) => bookingEnd(b) > now);
+      const latestEnd = activeBookings.reduce((max, b) => {
+        const end = bookingEnd(b);
+        return !max || end > max ? end : max;
+      }, null);
+      return {
+        ...formatSlot(slot, userLat, userLng),
+        occupiedNow: Boolean(latestEnd),
+        occupiedUntil: latestEnd ? latestEnd.toISOString() : null,
+      };
+    });
 
   if (Number.isFinite(userLat) && Number.isFinite(userLng)) {
     filtered.sort((a, b) => {
@@ -988,7 +1007,8 @@ export const extendBooking = async (userId, bookingId, { hours }) => {
 
 export const acceptBooking = async (userId, bookingId) => {
   const now = new Date();
-  const updated = await prisma.$transaction(async (tx) => {
+  const autoDeclineReason = 'This time slot was confirmed for another booking.';
+  const { updated, autoDeclined } = await prisma.$transaction(async (tx) => {
     const existing = await tx.parkingBooking.findUnique({
       where: { id: bookingId },
       include: bookingInclude,
@@ -997,7 +1017,7 @@ export const acceptBooking = async (userId, bookingId) => {
     if (existing.slot?.ownerId !== userId) {
       throw new ApiError(404, 'Booking not found, or it does not belong to your space.');
     }
-    if (existing.status === 'CONFIRMED') return existing;
+    if (existing.status === 'CONFIRMED') return { updated: existing, autoDeclined: [] };
     if (existing.status !== 'PENDING') {
       throw new ApiError(400, `This request has already been ${existing.status.toLowerCase()}.`);
     }
@@ -1008,7 +1028,7 @@ export const acceptBooking = async (userId, bookingId) => {
       include: bookingInclude,
     });
     if (!booking) throw new ApiError(404, 'Parking booking not found');
-    if (booking.status === 'CONFIRMED') return booking;
+    if (booking.status === 'CONFIRMED') return { updated: booking, autoDeclined: [] };
     if (booking.status !== 'PENDING') {
       throw new ApiError(400, `This request has already been ${booking.status.toLowerCase()}.`);
     }
@@ -1027,7 +1047,7 @@ export const acceptBooking = async (userId, bookingId) => {
       );
     }
 
-    return tx.parkingBooking.update({
+    const saved = await tx.parkingBooking.update({
       where: { id: bookingId },
       data: {
         status: 'CONFIRMED',
@@ -1035,6 +1055,33 @@ export const acceptBooking = async (userId, bookingId) => {
       },
       include: bookingInclude,
     });
+
+    // Once accepted, that time window is unavailable to other users: decline
+    // any competing pending requests whose hours overlap this confirmed booking.
+    const competingCandidates = await tx.parkingBooking.findMany({
+      where: {
+        slotId: booking.slotId,
+        id: { not: bookingId },
+        status: 'PENDING',
+        bookingDate: { lt: end, gte: new Date(start.getTime() - MAX_BOOKING_HOURS * HOUR_MS) },
+      },
+      select: { id: true, userId: true, bookingDate: true, durationHours: true, endAt: true },
+    });
+    const overlappingPending = competingCandidates.filter(
+      (b) => new Date(b.bookingDate) < end && bookingEnd(b) > start
+    );
+    if (overlappingPending.length > 0 && tx.parkingBooking.updateMany) {
+      await tx.parkingBooking.updateMany({
+        where: { id: { in: overlappingPending.map((b) => b.id) }, status: 'PENDING' },
+        data: {
+          status: 'REJECTED',
+          rejectedAt: now,
+          rejectedReason: autoDeclineReason,
+        },
+      });
+    }
+
+    return { updated: saved, autoDeclined: overlappingPending };
   });
 
   notify({
@@ -1044,6 +1091,17 @@ export const acceptBooking = async (userId, bookingId) => {
     message: `${updated.slot?.owner?.displayName || 'The host'} approved your parking at ${updated.slot.title} (${money(updated.totalAmount)}).`,
     data: { route: '/parking/my', bookingId: updated.id, slotId: updated.slotId, tab: 'bookings' },
   });
+
+  for (const dropped of autoDeclined) {
+    if (!dropped?.userId) continue;
+    notify({
+      userId: dropped.userId,
+      type: 'PARKING_UPDATE',
+      title: 'Parking time unavailable',
+      message: `${updated.slot.title} was confirmed for another driver during your requested time.`,
+      data: { route: '/parking/my', bookingId: dropped.id, slotId: updated.slotId, tab: 'history' },
+    });
+  }
 
   return formatBooking(updated, now);
 };

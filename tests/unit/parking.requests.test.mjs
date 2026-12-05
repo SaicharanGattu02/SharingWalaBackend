@@ -5,6 +5,8 @@ import {
   acceptBooking,
   bookSlot,
   cancelBooking,
+  getSlotAvailability,
+  listNearbySlots,
   rejectBooking,
 } from '../../src/modules/parking/parking.service.js';
 
@@ -130,17 +132,37 @@ test('bookSlot creates a PENDING request awaiting host acceptance', async () => 
   }
 });
 
-test('acceptBooking moves PENDING request to CONFIRMED when owner approves', async () => {
+test('acceptBooking moves PENDING request to CONFIRMED and auto-declines overlapping requests', async () => {
   const row = makePendingRow();
   let updatedData = null;
+  let declinedWhere = null;
+  let declinedData = null;
+  let findManyCount = 0;
   const restore = mockTransaction({
     $queryRaw: async () => [{ id: row.slotId }],
     parkingBooking: {
       findUnique: async () => row,
-      findMany: async () => [],
+      findMany: async () => {
+        findManyCount++;
+        if (findManyCount === 1) return []; // confirmed overlap check
+        return [
+          {
+            id: 'bk_req_competing',
+            userId: 'driver_2',
+            bookingDate: row.bookingDate,
+            endAt: row.endAt,
+            durationHours: 2,
+          },
+        ];
+      },
       update: async ({ data }) => {
         updatedData = data;
         return { ...row, ...data };
+      },
+      updateMany: async ({ where, data }) => {
+        declinedWhere = where;
+        declinedData = data;
+        return { count: 1 };
       },
     },
   });
@@ -152,6 +174,8 @@ test('acceptBooking moves PENDING request to CONFIRMED when owner approves', asy
     assert.equal(res.status, 'confirmed');
     assert.equal(res.canAccept, false);
     assert.equal(res.canReject, false);
+    assert.deepEqual(declinedWhere.id.in, ['bk_req_competing']);
+    assert.equal(declinedData.status, 'REJECTED');
   } finally {
     restore();
   }
@@ -235,5 +259,57 @@ test('cancelBooking lets driver withdraw an unapproved PENDING request even near
   } finally {
     prisma.parkingBooking.findUnique = prevFind;
     prisma.parkingBooking.update = prevUpdate;
+  }
+});
+
+test('accepted booking marks that time unavailable in listNearbySlots and getSlotAvailability', async () => {
+  const now = Date.now();
+  const activeStart = new Date(now - 30 * 60 * 1000);
+  const activeEnd = new Date(now + 2 * HOUR_MS);
+  const slot = makeSlot({
+    bookings: [
+      {
+        bookingDate: activeStart,
+        durationHours: 2,
+        endAt: activeEnd,
+      },
+    ],
+  });
+
+  const prevSlotFindMany = prisma.parkingSlot.findMany;
+  const prevSlotFindUnique = prisma.parkingSlot.findUnique;
+  const prevBookingFindMany = prisma.parkingBooking.findMany;
+
+  prisma.parkingSlot.findMany = async () => [slot];
+  prisma.parkingSlot.findUnique = async () => slot;
+  prisma.parkingBooking.findMany = async () => [
+    {
+      id: 'bk_confirmed_1',
+      bookingDate: activeStart,
+      durationHours: 2,
+      endAt: activeEnd,
+      vehicleType: 'car',
+    },
+  ];
+
+  try {
+    const slots = await listNearbySlots({});
+    assert.equal(slots.length, 1);
+    assert.equal(slots[0].occupiedNow, true);
+    assert.equal(slots[0].occupiedUntil, activeEnd.toISOString());
+
+    const avail = await getSlotAvailability(
+      slot.id,
+      undefined,
+      0,
+      new Date(now + 15 * 60 * 1000).toISOString(),
+      1
+    );
+    assert.equal(avail.rangeAvailable, false);
+    assert.ok(avail.bookedHours.length > 0);
+  } finally {
+    prisma.parkingSlot.findMany = prevSlotFindMany;
+    prisma.parkingSlot.findUnique = prevSlotFindUnique;
+    prisma.parkingBooking.findMany = prevBookingFindMany;
   }
 });
