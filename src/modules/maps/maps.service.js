@@ -302,51 +302,146 @@ export const computeRoute = async ({
   return route;
 };
 
+const PLUS_CODE_RE = /^[A-Z0-9]{4,8}\+[A-Z0-9]{2,4},?\s*/i;
+
+const stripPlusCode = (raw) => String(raw || '').trim().replace(PLUS_CODE_RE, '').trim();
+
+const formatGoogleReverseResult = (results, lat, lng) => {
+  const first = results[0] || {};
+  const comps = Array.isArray(first.address_components) ? first.address_components : [];
+  const pick = (...types) => {
+    for (const t of types) {
+      const match = comps.find((c) => Array.isArray(c.types) && c.types.includes(t));
+      if (match?.long_name && !PLUS_CODE_RE.test(match.long_name)) {
+        return String(match.long_name).trim();
+      }
+    }
+    return '';
+  };
+
+  const rawFormatted = stripPlusCode(first.formatted_address);
+  const parts = rawFormatted
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s && !PLUS_CODE_RE.test(s) && s.toLowerCase() !== 'india');
+
+  const locality =
+    pick('sublocality_level_1', 'sublocality', 'neighborhood', 'locality', 'administrative_area_level_3') ||
+    parts[0] ||
+    '';
+  const city =
+    pick('locality', 'administrative_area_level_2', 'administrative_area_level_1') ||
+    (parts.length > 1 ? parts[parts.length - 1] : '');
+
+  const areaParts = [];
+  if (locality) areaParts.push(locality);
+  if (city && city.toLowerCase() !== locality.toLowerCase()) areaParts.push(city);
+  const areaName = areaParts.join(', ') || parts.slice(0, 2).join(', ') || 'Current Location';
+
+  const title = locality || parts[0] || 'Current Location';
+  const subtitle = parts.slice(1).join(', ') || city || '';
+  const formattedAddress = rawFormatted || areaName;
+
+  return {
+    title,
+    subtitle,
+    areaName,
+    formattedAddress,
+    latitude: Number(lat),
+    longitude: Number(lng),
+  };
+};
+
+const reverseGeocodeWithNominatim = async (lat, lng) => {
+  try {
+    const url = new URL('https://nominatim.openstreetmap.org/reverse');
+    url.searchParams.set('format', 'jsonv2');
+    url.searchParams.set('lat', String(lat));
+    url.searchParams.set('lon', String(lng));
+    url.searchParams.set('zoom', '16');
+    url.searchParams.set('accept-language', 'en');
+
+    const response = await fetch(url.toString(), {
+      headers: { 'User-Agent': 'SharingWalaBackend/1.0' },
+      signal: AbortSignal.timeout(3500),
+    });
+    if (!response.ok) return null;
+    const data = await response.json();
+    const addr = data?.address || {};
+    const locality =
+      addr.suburb ||
+      addr.neighbourhood ||
+      addr.residential ||
+      addr.quarter ||
+      addr.village ||
+      addr.town ||
+      addr.road ||
+      '';
+    const city =
+      addr.city ||
+      addr.town ||
+      addr.state_district ||
+      addr.county ||
+      addr.state ||
+      '';
+    const areaParts = [];
+    if (locality) areaParts.push(locality);
+    if (city && city.toLowerCase() !== locality.toLowerCase()) areaParts.push(city);
+    const areaName = areaParts.join(', ').trim();
+    if (!areaName) return null;
+    return {
+      title: locality || city,
+      subtitle: city && city.toLowerCase() !== locality.toLowerCase() ? city : (addr.state || ''),
+      areaName,
+      formattedAddress: areaName,
+      latitude: Number(lat),
+      longitude: Number(lng),
+    };
+  } catch (_) {
+    return null;
+  }
+};
+
 export const reverseGeocode = async ({ lat, lng }) => {
   assertNonZeroCoord(lat, lng, 'location');
-  const apiKey = requireServerKey();
 
   const cacheKey = `rev:${Number(lat).toFixed(4)},${Number(lng).toFixed(4)}`;
   const cached = getCached(geocodeCache, cacheKey);
   if (cached) return cached;
 
-  const url = new URL(GEOCODE_API_URL);
-  url.searchParams.set('latlng', `${lat},${lng}`);
-  url.searchParams.set('language', 'en');
-  url.searchParams.set('key', apiKey);
+  const apiKey = env.googleMaps?.serverApiKey;
+  if (apiKey) {
+    const url = new URL(GEOCODE_API_URL);
+    url.searchParams.set('latlng', `${lat},${lng}`);
+    url.searchParams.set('language', 'en');
+    url.searchParams.set('key', apiKey);
 
-  let response;
-  try {
-    response = await fetch(url.toString(), { signal: AbortSignal.timeout(TIMEOUT_MS) });
-  } catch (_) {
-    throw new ApiError(502, 'Unable to reach Google Geocoding service');
+    try {
+      const response = await fetch(url.toString(), { signal: AbortSignal.timeout(TIMEOUT_MS) });
+      if (response.ok) {
+        const data = await response.json();
+        if (data?.status === 'OK' && Array.isArray(data.results) && data.results.length > 0) {
+          const result = formatGoogleReverseResult(data.results, lat, lng);
+          setCached(geocodeCache, cacheKey, result, 5 * 60 * 1000);
+          return result;
+        }
+      }
+    } catch (_) {
+      // Fall through to Nominatim fallback below
+    }
   }
 
-  if (!response.ok) {
-    throw new ApiError(502, 'Reverse geocoding failed');
-  }
-
-  const data = await response.json();
-  if (data?.status === 'OK' && Array.isArray(data.results) && data.results.length > 0) {
-    const formattedAddress = String(data.results[0].formatted_address || '');
-    const parts = formattedAddress.split(',').map((s) => s.trim()).filter(Boolean);
-    const title = parts[0] || 'Pinned Location';
-    const subtitle = parts.slice(1).join(', ') || title;
-    const result = {
-      title,
-      subtitle,
-      formattedAddress,
-      latitude: Number(lat),
-      longitude: Number(lng),
-    };
-    setCached(geocodeCache, cacheKey, result, 5 * 60 * 1000);
-    return result;
+  const osmResult = await reverseGeocodeWithNominatim(lat, lng);
+  if (osmResult) {
+    setCached(geocodeCache, cacheKey, osmResult, 5 * 60 * 1000);
+    return osmResult;
   }
 
   return {
-    title: 'Pinned Location',
-    subtitle: `${Number(lat).toFixed(4)}, ${Number(lng).toFixed(4)}`,
-    formattedAddress: `${Number(lat).toFixed(4)}, ${Number(lng).toFixed(4)}`,
+    title: 'Current Location',
+    subtitle: '',
+    areaName: 'Current Location',
+    formattedAddress: '',
     latitude: Number(lat),
     longitude: Number(lng),
   };

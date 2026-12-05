@@ -9,6 +9,7 @@ import {
   saveRecentSearchSchema,
   deleteRecentSearchSchema,
 } from '../../src/modules/maps/maps.validation.js';
+import { reverseGeocode } from '../../src/modules/maps/maps.service.js';
 
 test('maps autocomplete validation enforces input and coordinate bounds', () => {
   assert.throws(() => autocompleteSchema.body.parse({ input: '' }));
@@ -82,4 +83,33 @@ test('maps recent searches validation checks name, coordinates, targetField and 
 
   assert.throws(() => deleteRecentSearchSchema.params.parse({ id: '' }));
   assert.ok(deleteRecentSearchSchema.params.parse({ id: 'cm123abc' }));
+});
+
+test('reverseGeocode falls back to readable Nominatim address and never returns raw lat/lng', async () => {
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const str = String(url);
+    if (str.includes('nominatim.openstreetmap.org')) {
+      return {
+        ok: true,
+        json: async () => ({
+          address: {
+            suburb: 'Kukatpally',
+            city: 'Hyderabad',
+            state: 'Telangana',
+          },
+        }),
+      };
+    }
+    return { ok: false, json: async () => ({ status: 'REQUEST_DENIED' }) };
+  };
+
+  try {
+    const res = await reverseGeocode({ lat: 17.481, lng: 78.4868 });
+    assert.equal(res.areaName, 'Kukatpally, Hyderabad');
+    assert.equal(res.formattedAddress, 'Kukatpally, Hyderabad');
+    assert.ok(!/\d+\.\d{3,}/.test(res.formattedAddress));
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
 });
