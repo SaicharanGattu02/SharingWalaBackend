@@ -180,10 +180,12 @@ test('Driving License KYC is reused for Parking and makes Aadhaar optional', asy
   // getParkingKycStatus exposes verificationSource = DRIVING_LICENSE & aadhaarOptional = true
   const prevFind = prisma.user.findUnique;
   const prevUpsert = prisma.parkingKyc.upsert;
+  const prevUserUpdate = prisma.user.update;
   try {
     prisma.user.findUnique = async () => ({
       id: 'u_dl',
       phone: '+919876543210',
+      avatarUrl: null,
       phoneVerifiedAt: new Date(),
       parkingKyc: null,
       driverProfile: {
@@ -200,9 +202,14 @@ test('Driving License KYC is reused for Parking and makes Aadhaar optional', asy
     assert.equal(status.aadhaarOptional, true);
 
     let upsertedData = null;
+    let updatedAvatar = null;
     prisma.parkingKyc.upsert = async ({ create }) => {
       upsertedData = create;
       return { id: 'p_1', status: 'PENDING', createdAt: new Date(), updatedAt: new Date(), ...create };
+    };
+    prisma.user.update = async ({ data }) => {
+      updatedAvatar = data.avatarUrl;
+      return { id: 'u_dl', ...data };
     };
     const submitted = await submitParkingKyc('u_dl', {
       aadhaarNumber: '',
@@ -211,10 +218,12 @@ test('Driving License KYC is reused for Parking and makes Aadhaar optional', asy
     });
     assert.equal(upsertedData.aadhaarNumber, '');
     assert.equal(upsertedData.aadhaarPhotoUrl, '');
+    assert.equal(updatedAvatar, '/uploads/s.jpg');
     assert.equal(submitted.aadhaarOptional, true);
     assert.equal(submitted.aadhaarNumber, null);
   } finally {
     prisma.user.findUnique = prevFind;
     prisma.parkingKyc.upsert = prevUpsert;
+    prisma.user.update = prevUserUpdate;
   }
 });

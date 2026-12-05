@@ -195,6 +195,7 @@ export const getParkingKycStatus = async (userId) => {
     select: {
       id: true,
       phone: true,
+      avatarUrl: true,
       phoneVerifiedAt: true,
       parkingKyc: true,
       driverProfile: {
@@ -249,6 +250,7 @@ export const submitParkingKyc = async (userId, payload) => {
     select: {
       id: true,
       phone: true,
+      avatarUrl: true,
       phoneVerifiedAt: true,
       parkingKyc: true,
       driverProfile: {
@@ -332,6 +334,13 @@ export const submitParkingKyc = async (userId, payload) => {
       status: 'PENDING',
     },
   });
+
+  if (selfieUrl && (!user.avatarUrl || !String(user.avatarUrl).trim())) {
+    await prisma.user.update({
+      where: { id: userId },
+      data: { avatarUrl: selfieUrl },
+    });
+  }
 
   return {
     ...formatParkingKyc(user, saved, user.driverProfile),

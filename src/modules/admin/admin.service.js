@@ -851,9 +851,25 @@ export const getDrivers = async (query) => {
         }),
       ]);
 
+      const formatDriverMedia = (driver) => ({
+        ...driver,
+        user: driver.user
+          ? {
+              ...driver.user,
+              avatarUrl: driver.user.avatarUrl ? toAbsoluteUrl(driver.user.avatarUrl) : '',
+            }
+          : driver.user,
+        documents: Array.isArray(driver.documents)
+          ? driver.documents.map((doc) => ({
+              ...doc,
+              fileUrl: doc.fileUrl ? toAbsoluteUrl(doc.fileUrl) : '',
+            }))
+          : [],
+      });
+
       return {
         pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
-        drivers,
+        drivers: drivers.map(formatDriverMedia),
       };
     }
   );
@@ -878,7 +894,21 @@ export const getDriverDetails = async (driverId) => {
       });
 
       if (!driver) throw new ApiError(404, 'Driver profile not found');
-      return driver;
+      return {
+        ...driver,
+        user: driver.user
+          ? {
+              ...driver.user,
+              avatarUrl: driver.user.avatarUrl ? toAbsoluteUrl(driver.user.avatarUrl) : '',
+            }
+          : driver.user,
+        documents: Array.isArray(driver.documents)
+          ? driver.documents.map((doc) => ({
+              ...doc,
+              fileUrl: doc.fileUrl ? toAbsoluteUrl(doc.fileUrl) : '',
+            }))
+          : [],
+      };
     }
   );
 };
@@ -968,6 +998,12 @@ export const getParkingKycs = async (query) => {
                 avatarUrl: true,
                 status: true,
                 phoneVerifiedAt: true,
+                driverProfile: {
+                  select: {
+                    licenseNumber: true,
+                    verificationStatus: true,
+                  },
+                },
               },
             },
           },
@@ -978,6 +1014,12 @@ export const getParkingKycs = async (query) => {
         pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
         kycs: records.map((r) => ({
           ...r,
+          user: r.user
+            ? {
+                ...r.user,
+                avatarUrl: r.user.avatarUrl ? toAbsoluteUrl(r.user.avatarUrl) : '',
+              }
+            : r.user,
           aadhaarPhotoUrl: r.aadhaarPhotoUrl ? toAbsoluteUrl(r.aadhaarPhotoUrl) : '',
           selfieUrl: r.selfieUrl ? toAbsoluteUrl(r.selfieUrl) : '',
           phoneVerified: Boolean(r.user?.phoneVerifiedAt) && r.phoneVerified,
@@ -1015,6 +1057,12 @@ export const getParkingKycDetails = async (kycId) => {
       if (!kyc) throw new ApiError(404, 'Parking KYC record not found');
       return {
         ...kyc,
+        user: kyc.user
+          ? {
+              ...kyc.user,
+              avatarUrl: kyc.user.avatarUrl ? toAbsoluteUrl(kyc.user.avatarUrl) : '',
+            }
+          : kyc.user,
         aadhaarPhotoUrl: kyc.aadhaarPhotoUrl ? toAbsoluteUrl(kyc.aadhaarPhotoUrl) : '',
         selfieUrl: kyc.selfieUrl ? toAbsoluteUrl(kyc.selfieUrl) : '',
         phoneVerified: Boolean(kyc.user?.phoneVerifiedAt) && kyc.phoneVerified,
@@ -1038,6 +1086,16 @@ export const verifyParkingKyc = async (adminId, kycId, { status, rejectionReason
           reviewedBy: adminId,
         },
       });
+
+      if (status === 'APPROVED' && existing.userId && existing.selfieUrl) {
+        await prisma.user.updateMany({
+          where: {
+            id: existing.userId,
+            OR: [{ avatarUrl: null }, { avatarUrl: '' }],
+          },
+          data: { avatarUrl: existing.selfieUrl },
+        });
+      }
 
       await logAdminActivity({
         adminId,
