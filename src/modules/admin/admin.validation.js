@@ -115,6 +115,25 @@ export const verifyDriverDocumentSchema = {
   }),
 };
 
+export const getParkingKycsQuerySchema = {
+  query: z.object({
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+    search: z.string().optional(),
+    status: z.enum(['PENDING', 'APPROVED', 'REJECTED', 'SUSPENDED']).optional(),
+  }),
+};
+
+export const verifyParkingKycSchema = {
+  params: z.object({
+    id: z.string().min(1, 'Parking KYC ID is required'),
+  }),
+  body: z.object({
+    status: z.enum(['APPROVED', 'REJECTED', 'SUSPENDED']),
+    rejectionReason: z.string().max(500).optional(),
+  }),
+};
+
 // ==============================================================================
 // 4. VEHICLE & INSURANCE VERIFICATION VALIDATION
 // ==============================================================================

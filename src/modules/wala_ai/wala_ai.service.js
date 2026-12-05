@@ -425,17 +425,34 @@ async function executeConfirmedAction(userId, pendingAction) {
   }
 
   if (pendingAction.type === 'BOOK_PARKING') {
-    const booking = await parkingService.bookSlot(userId, {
-      slotId: pendingAction.slotId,
-      vehicleType: pendingAction.vehicleType || 'car',
-      bookingDate: new Date().toISOString(),
-      durationHours: pendingAction.durationHours || 2,
-    });
-    return {
-      reply: `Parking booked! **${booking.slotTitle}** for **${booking.durationHours}h** (${booking.vehicleType}) • Total: **₹${booking.totalAmount}**`,
-      cards: [],
-      actions: [{ label: 'My Parking', route: '/parking/my', primary: true }],
-    };
+    try {
+      const booking = await parkingService.bookSlot(userId, {
+        slotId: pendingAction.slotId,
+        vehicleType: pendingAction.vehicleType || 'car',
+        bookingDate: new Date().toISOString(),
+        durationHours: pendingAction.durationHours || 2,
+      });
+      return {
+        reply: `Parking booked! **${booking.slotTitle}** for **${booking.durationHours}h** (${booking.vehicleType}) • Total: **₹${booking.totalAmount}**`,
+        cards: [],
+        actions: [{ label: 'My Parking', route: '/parking/my', primary: true }],
+      };
+    } catch (err) {
+      if (err?.code?.startsWith?.('PARKING_KYC_')) {
+        const route =
+          err.code === 'PARKING_KYC_PENDING'
+            ? '/parking/kyc-review'
+            : err.code === 'PARKING_KYC_REJECTED'
+              ? '/parking/kyc-rejected'
+              : '/parking/kyc';
+        return {
+          reply: err.message,
+          cards: [],
+          actions: [{ label: 'Verify Parking KYC', route, primary: true }],
+        };
+      }
+      throw err;
+    }
   }
 
   if (pendingAction.type === 'JOIN_STRANGER_TRIP') {

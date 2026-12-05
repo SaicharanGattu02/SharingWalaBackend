@@ -55,3 +55,30 @@ export const extendBookingSchema = {
     hours: z.coerce.number().int().min(1, 'Extend by at least 1 hour').max(12, 'You can extend by up to 12 hours at a time'),
   }),
 };
+
+export const submitParkingKycSchema = {
+  body: z.object({
+    aadhaarNumber: z
+      .string()
+      .trim()
+      .transform((v) => v.replace(/[\s-]+/g, ''))
+      .refine((v) => /^\d{12}$/.test(v), 'Enter a valid 12-digit Aadhaar number'),
+    aadhaarPhotoUrl: z.string().trim().min(1, 'Aadhaar photo is required'),
+    selfieUrl: z.string().trim().min(1, 'Profile selfie is required'),
+    phone: z.string().trim().optional(),
+  }),
+};
+
+export const sendParkingKycOtpSchema = {
+  body: z.object({
+    phone: z.string().trim().min(10, 'Enter a valid mobile number').max(20),
+  }),
+};
+
+export const verifyParkingKycOtpSchema = {
+  body: z.object({
+    phone: z.string().trim().min(10, 'Enter a valid mobile number').max(20),
+    otp: z.string().trim().min(4, 'Enter the OTP').max(8),
+    reqId: z.string().optional(),
+  }),
+};

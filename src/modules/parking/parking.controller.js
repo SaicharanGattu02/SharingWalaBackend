@@ -72,3 +72,26 @@ export const cancelBooking = asyncHandler(async (req, res) => {
   const booking = await parkingService.cancelBooking(req.user.id, req.params.id);
   res.status(200).json(new ApiResponse(200, booking, 'Booking cancelled'));
 });
+
+export const getParkingKycStatus = asyncHandler(async (req, res) => {
+  const kyc = await parkingService.getParkingKycStatus(req.user.id);
+  res.status(200).json(new ApiResponse(200, kyc, 'Parking KYC status fetched'));
+});
+
+export const submitParkingKyc = asyncHandler(async (req, res) => {
+  const result = await parkingService.submitParkingKyc(req.user.id, req.body);
+  res.status(201).json(new ApiResponse(201, result, result.message));
+});
+
+export const sendParkingKycPhoneOtp = asyncHandler(async (req, res) => {
+  const result = await parkingService.sendParkingKycPhoneOtp(req.user.id, req.body);
+  res.status(200).json(new ApiResponse(200, result, result.message));
+});
+
+export const verifyParkingKycPhoneOtp = asyncHandler(async (req, res) => {
+  const result = await parkingService.verifyParkingKycPhoneOtp(req.user.id, {
+    ...req.body,
+    reqId: req.id,
+  });
+  res.status(200).json(new ApiResponse(200, result, result.message));
+});

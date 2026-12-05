@@ -15,6 +15,8 @@ import {
   getDriversQuerySchema,
   verifyDriverSchema,
   verifyDriverDocumentSchema,
+  getParkingKycsQuerySchema,
+  verifyParkingKycSchema,
   getVehiclesQuerySchema,
   verifyVehicleSchema,
   verifyVehicleInsuranceSchema,
@@ -145,6 +147,25 @@ router.patch(
   requireAdminPermission('drivers.verify'),
   validate(verifyDriverDocumentSchema),
   adminController.verifyDriverDocument
+);
+
+// Parking KYC verification (Aadhaar photo, live selfie, verified phone)
+router.get(
+  '/parking-kyc',
+  requireAdminPermission('drivers.verify'),
+  validate(getParkingKycsQuerySchema),
+  adminController.getParkingKycs
+);
+router.get(
+  '/parking-kyc/:id',
+  requireAdminPermission('drivers.verify'),
+  adminController.getParkingKycDetails
+);
+router.patch(
+  '/parking-kyc/:id/verify',
+  requireAdminPermission('drivers.verify'),
+  validate(verifyParkingKycSchema),
+  adminController.verifyParkingKyc
 );
 
 // ==============================================================================

@@ -344,6 +344,7 @@ model User {
   tripMemberships      TripMember[]
   parkingSlots         ParkingSlot[]              @relation("ParkingOwnerSlots")
   parkingBookings      ParkingBooking[]           @relation("ParkingUserBookings")
+  parkingKyc           ParkingKyc?
   walaAiSessions       WalaAiSession[]
   walaAiMessages       WalaAiMessage[]
   recentPlaceSearches  RecentPlaceSearch[]
@@ -1381,6 +1382,28 @@ model ParkingBookingExtension {
 
   @@index([bookingId, createdAt])
   @@map("parking_booking_extensions")
+}
+
+/// Identity verification required before booking/using vehicle parking spaces.
+model ParkingKyc {
+  id              String             @id @default(cuid())
+  userId          String             @unique @map("user_id")
+  aadhaarNumber   String             @map("aadhaar_number")
+  aadhaarPhotoUrl String             @map("aadhaar_photo_url") @db.Text
+  selfieUrl       String             @map("selfie_url") @db.Text
+  phone           String
+  phoneVerified   Boolean            @default(true) @map("phone_verified")
+  status          VerificationStatus @default(PENDING)
+  rejectedReason  String?            @map("rejected_reason") @db.Text
+  verifiedAt      DateTime?          @map("verified_at")
+  reviewedBy      String?            @map("reviewed_by")
+  createdAt       DateTime           @default(now()) @map("created_at")
+  updatedAt       DateTime           @updatedAt @map("updated_at")
+
+  user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@map("parking_kyc")
 }
 
 // ------------------------------------------------------------------------------

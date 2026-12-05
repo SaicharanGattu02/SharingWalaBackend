@@ -137,6 +137,22 @@ export const verifyDriverDocument = asyncHandler(async (req, res) => {
   res.status(200).json(new ApiResponse(200, result, result.message));
 });
 
+export const getParkingKycs = asyncHandler(async (req, res) => {
+  const result = await adminService.getParkingKycs(req.query);
+  res.status(200).json(new ApiResponse(200, result, 'Parking KYC records retrieved'));
+});
+
+export const getParkingKycDetails = asyncHandler(async (req, res) => {
+  const result = await adminService.getParkingKycDetails(req.params.id);
+  res.status(200).json(new ApiResponse(200, result, 'Parking KYC details retrieved'));
+});
+
+export const verifyParkingKyc = asyncHandler(async (req, res) => {
+  const ipAddress = req.ip || req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+  const result = await adminService.verifyParkingKyc(req.admin.id, req.params.id, req.body, ipAddress);
+  res.status(200).json(new ApiResponse(200, result, result.message));
+});
+
 // ==============================================================================
 // 5. VEHICLE VERIFICATION CONTROLLER
 // ==============================================================================

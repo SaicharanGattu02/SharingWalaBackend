@@ -1,6 +1,10 @@
+import fs from 'fs';
+import path from 'path';
 import { prisma } from '../../config/db.js';
 import { ApiError } from '../../utils/apiError.js';
 import { createNotification } from '../notification/notification.service.js';
+import { toAbsoluteUrl } from '../../utils/urlHelper.js';
+import { normalizePhone, sendMsg91Otp, verifyMsg91Otp } from '../../config/msg91.js';
 
 const HOUR_MS = 60 * 60 * 1000;
 const WEEK_HOURS = 7 * 24;
@@ -13,7 +17,249 @@ export const MAX_EXTEND_HOURS = 12;
 const START_SKEW_MS = 5 * 60 * 1000;
 
 const ownerSelect = { select: { id: true, displayName: true, phone: true } };
-const customerSelect = { select: { id: true, displayName: true } };
+const customerSelect = {
+  select: {
+    id: true,
+    displayName: true,
+    parkingKyc: { select: { status: true } },
+  },
+};
+
+const saveParkingKycImage = (rawInput, prefix, userId) => {
+  if (!rawInput || typeof rawInput !== 'string') return rawInput;
+  const trimmed = rawInput.trim();
+  if (trimmed.startsWith('/') || trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    return trimmed;
+  }
+  try {
+    let ext = 'jpg';
+    let rawBase64 = trimmed;
+    if (trimmed.startsWith('data:')) {
+      const comma = trimmed.indexOf(',');
+      if (comma !== -1) {
+        const header = trimmed.slice(0, comma).toLowerCase();
+        if (header.includes('png')) ext = 'png';
+        else if (header.includes('webp')) ext = 'webp';
+        rawBase64 = trimmed.slice(comma + 1);
+      }
+    }
+    const clean = rawBase64.replace(/[\r\n\s]+/g, '');
+    if (clean.length > 0) {
+      const buf = Buffer.from(clean, 'base64');
+      const dir = path.join(process.cwd(), 'public', 'uploads', 'parking_kyc');
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      const fileName = `${prefix}_${userId}_${Date.now()}.${ext}`;
+      fs.writeFileSync(path.join(dir, fileName), buf);
+      return `/uploads/parking_kyc/${fileName}`;
+    }
+  } catch (err) {
+    console.error(`[ParkingKYC] Failed saving ${prefix}:`, err.message);
+  }
+  throw new ApiError(400, `Could not process ${prefix} image. Please upload it again.`);
+};
+
+const maskAadhaar = (aadhaar) => {
+  const digits = String(aadhaar || '').replace(/\D/g, '');
+  if (digits.length < 4) return 'XXXX';
+  return `XXXX XXXX ${digits.slice(-4)}`;
+};
+
+const formatParkingKyc = (user, kyc) => {
+  const phoneVerified = Boolean(user?.phoneVerifiedAt) || Boolean(kyc?.phoneVerified);
+  if (!kyc) {
+    return {
+      verificationStatus: 'NOT_APPLIED',
+      isApproved: false,
+      phone: user?.phone || '',
+      phoneVerified,
+      aadhaarNumber: null,
+      aadhaarLast4: null,
+      aadhaarPhotoUrl: null,
+      selfieUrl: null,
+      rejectedReason: null,
+      verifiedAt: null,
+      submittedAt: null,
+    };
+  }
+  return {
+    id: kyc.id,
+    verificationStatus: kyc.status,
+    isApproved: kyc.status === 'APPROVED',
+    phone: kyc.phone || user?.phone || '',
+    phoneVerified: Boolean(user?.phoneVerifiedAt) && kyc.phoneVerified,
+    aadhaarNumber: maskAadhaar(kyc.aadhaarNumber),
+    aadhaarLast4: String(kyc.aadhaarNumber || '').slice(-4),
+    aadhaarPhotoUrl: kyc.aadhaarPhotoUrl ? toAbsoluteUrl(kyc.aadhaarPhotoUrl) : null,
+    selfieUrl: kyc.selfieUrl ? toAbsoluteUrl(kyc.selfieUrl) : null,
+    rejectedReason: kyc.rejectedReason || null,
+    verifiedAt: kyc.verifiedAt || null,
+    submittedAt: kyc.updatedAt || kyc.createdAt || null,
+  };
+};
+
+export const getParkingKycStatus = async (userId) => {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      phone: true,
+      phoneVerifiedAt: true,
+      parkingKyc: true,
+    },
+  });
+  if (!user) throw new ApiError(404, 'User not found');
+  return formatParkingKyc(user, user.parkingKyc);
+};
+
+export const sendParkingKycPhoneOtp = async (userId, { phone }) => {
+  const normalizedPhone = normalizePhone(phone);
+  await sendMsg91Otp({ phone: normalizedPhone });
+  return { phone: normalizedPhone, message: 'Verification OTP sent to your mobile number.' };
+};
+
+export const verifyParkingKycPhoneOtp = async (userId, { phone, otp, reqId }) => {
+  const normalizedPhone = normalizePhone(phone);
+  await verifyMsg91Otp({ phone: normalizedPhone, otp, reqId });
+
+  const conflict = await prisma.user.findFirst({
+    where: { phone: normalizedPhone, id: { not: userId }, deletedAt: null },
+    select: { id: true },
+  });
+  if (conflict) {
+    throw new ApiError(409, 'This mobile number is already linked to another account.');
+  }
+
+  const updated = await prisma.user.update({
+    where: { id: userId },
+    data: { phone: normalizedPhone, phoneVerifiedAt: new Date() },
+    select: { phone: true, phoneVerifiedAt: true },
+  });
+  return {
+    phone: updated.phone,
+    phoneVerified: Boolean(updated.phoneVerifiedAt),
+    message: 'Mobile number verified successfully.',
+  };
+};
+
+export const submitParkingKyc = async (userId, payload) => {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, phone: true, phoneVerifiedAt: true, parkingKyc: true },
+  });
+  if (!user) throw new ApiError(404, 'User not found');
+
+  if (!user.phoneVerifiedAt) {
+    throw new ApiError(
+      400,
+      'Please verify your mobile number with OTP before submitting Parking KYC.',
+      [],
+      '',
+      'PHONE_VERIFICATION_REQUIRED'
+    );
+  }
+
+  if (user.parkingKyc?.status === 'APPROVED') {
+    return {
+      ...formatParkingKyc(user, user.parkingKyc),
+      message: 'Your Parking KYC is already verified and active.',
+    };
+  }
+
+  const aadhaarNumber = String(payload.aadhaarNumber || '').replace(/\D/g, '');
+  if (!/^\d{12}$/.test(aadhaarNumber)) {
+    throw new ApiError(400, 'Enter a valid 12-digit Aadhaar number');
+  }
+
+  const aadhaarPhotoUrl = saveParkingKycImage(payload.aadhaarPhotoUrl, 'aadhaar', userId);
+  const selfieUrl = saveParkingKycImage(payload.selfieUrl, 'selfie', userId);
+
+  const saved = await prisma.parkingKyc.upsert({
+    where: { userId },
+    update: {
+      aadhaarNumber,
+      aadhaarPhotoUrl,
+      selfieUrl,
+      phone: user.phone,
+      phoneVerified: true,
+      status: 'PENDING',
+      rejectedReason: null,
+      verifiedAt: null,
+      reviewedBy: null,
+    },
+    create: {
+      userId,
+      aadhaarNumber,
+      aadhaarPhotoUrl,
+      selfieUrl,
+      phone: user.phone,
+      phoneVerified: true,
+      status: 'PENDING',
+    },
+  });
+
+  return {
+    ...formatParkingKyc(user, saved),
+    message: 'Aadhaar photo and selfie submitted! Your Parking KYC is under admin review.',
+  };
+};
+
+/**
+ * Ensures the driver has an approved Parking KYC (Aadhaar, live selfie, and
+ * verified phone) before booking a parking space.
+ */
+export const ensureParkingKycApproved = async (db, userId) => {
+  const user = await db.user.findUnique({
+    where: { id: userId },
+    select: {
+      phoneVerifiedAt: true,
+      parkingKyc: {
+        select: { status: true, rejectedReason: true, phoneVerified: true },
+      },
+    },
+  });
+
+  const kyc = user?.parkingKyc;
+  if (!kyc || !user?.phoneVerifiedAt) {
+    throw new ApiError(
+      400,
+      'Please complete Parking KYC (Aadhaar photo, live selfie, and verified mobile number) before booking a space.',
+      [],
+      '',
+      'PARKING_KYC_REQUIRED'
+    );
+  }
+  if (kyc.status === 'PENDING') {
+    throw new ApiError(
+      400,
+      'Your Parking KYC is currently under admin review. You can park once approved.',
+      [],
+      '',
+      'PARKING_KYC_PENDING'
+    );
+  }
+  if (kyc.status === 'REJECTED') {
+    throw new ApiError(
+      400,
+      kyc.rejectedReason
+        ? `Your Parking KYC was rejected: ${kyc.rejectedReason}`
+        : 'Your Parking KYC was rejected. Please re-submit your documents.',
+      [],
+      '',
+      'PARKING_KYC_REJECTED'
+    );
+  }
+  if (kyc.status === 'SUSPENDED') {
+    throw new ApiError(
+      400,
+      kyc.rejectedReason
+        ? `Your Parking KYC is suspended: ${kyc.rejectedReason}`
+        : 'Your Parking KYC is currently suspended.',
+      [],
+      '',
+      'PARKING_KYC_SUSPENDED'
+    );
+  }
+};
 
 const toRadians = (deg) => (deg * Math.PI) / 180;
 
@@ -177,6 +423,7 @@ const formatBooking = (booking, now = new Date()) => {
     ownerName: slot?.owner?.displayName || 'Parking Host',
     ownerPhone: '',
     customerName: booking.user?.displayName || null,
+    customerKycVerified: booking.user?.parkingKyc?.status === 'APPROVED',
     latitude: slot ? Number(slot.latitude) : 0,
     longitude: slot ? Number(slot.longitude) : 0,
     vehicleType: booking.vehicleType,
@@ -511,6 +758,7 @@ export const bookSlot = async (
   let appliedDiscount = 0;
 
   const booking = await prisma.$transaction(async (tx) => {
+    await ensureParkingKycApproved(tx, userId);
     await lockSlot(tx, slotId);
     const slot = await tx.parkingSlot.findUnique({
       where: { id: slotId },

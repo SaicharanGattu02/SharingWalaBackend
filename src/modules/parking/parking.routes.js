@@ -5,12 +5,20 @@ import {
   bookSlotSchema,
   createSlotSchema,
   extendBookingSchema,
+  sendParkingKycOtpSchema,
+  submitParkingKycSchema,
   updateSlotSchema,
+  verifyParkingKycOtpSchema,
 } from './parking.validation.js';
 import * as parkingController from './parking.controller.js';
 
 const router = Router();
 router.use(authenticate);
+
+router.get('/kyc/status', parkingController.getParkingKycStatus);
+router.post('/kyc/apply', validate(submitParkingKycSchema), parkingController.submitParkingKyc);
+router.post('/kyc/send-otp', validate(sendParkingKycOtpSchema), parkingController.sendParkingKycPhoneOtp);
+router.post('/kyc/verify-otp', validate(verifyParkingKycOtpSchema), parkingController.verifyParkingKycPhoneOtp);
 
 router.get('/slots', parkingController.listNearbySlots);
 router.get('/slots/:id/availability', parkingController.getSlotAvailability);
