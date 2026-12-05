@@ -1297,9 +1297,11 @@ model JourneyMatch {
 // ------------------------------------------------------------------------------
 
 enum ParkingBookingStatus {
+  PENDING
   CONFIRMED
   COMPLETED
   CANCELLED
+  REJECTED
 }
 
 model ParkingSlot {
@@ -1342,7 +1344,7 @@ model ParkingBooking {
   originalAmount  Decimal?             @map("original_amount") @db.Decimal(10, 2)
   pricePerHour    Decimal              @map("price_per_hour") @db.Decimal(10, 2)
   totalAmount   Decimal              @map("total_amount") @db.Decimal(10, 2)
-  status        ParkingBookingStatus @default(CONFIRMED)
+  status        ParkingBookingStatus @default(PENDING)
   /// bookingDate + durationHours (durationHours includes extensions). Kept as a
   /// column so the reminder job can query sessions about to end.
   endAt           DateTime?          @map("end_at")
@@ -1354,6 +1356,9 @@ model ParkingBooking {
   vacatedAt       DateTime?          @map("vacated_at")
   /// Who recorded the vacate: 'driver' or 'owner'.
   vacatedBy       String?            @map("vacated_by")
+  acceptedAt      DateTime?          @map("accepted_at")
+  rejectedAt      DateTime?          @map("rejected_at")
+  rejectedReason  String?            @map("rejected_reason") @db.Text
   createdAt     DateTime             @default(now()) @map("created_at")
   updatedAt     DateTime             @updatedAt @map("updated_at")
 

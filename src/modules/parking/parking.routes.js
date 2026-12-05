@@ -5,6 +5,7 @@ import {
   bookSlotSchema,
   createSlotSchema,
   extendBookingSchema,
+  rejectBookingSchema,
   sendParkingKycOtpSchema,
   submitParkingKycSchema,
   updateSlotSchema,
@@ -30,6 +31,8 @@ router.delete('/slots/:id', parkingController.deleteSlot);
 
 router.get('/my-bookings', parkingController.getMyBookings);
 router.post('/bookings', validate(bookSlotSchema), parkingController.bookSlot);
+router.post('/bookings/:id/accept', parkingController.acceptBooking);
+router.post('/bookings/:id/reject', validate(rejectBookingSchema), parkingController.rejectBooking);
 router.post('/bookings/:id/vacate', parkingController.vacateBooking);
 router.post('/bookings/:id/cancel', parkingController.cancelBooking);
 router.get('/bookings/:id/extension-options', parkingController.getExtensionOptions);

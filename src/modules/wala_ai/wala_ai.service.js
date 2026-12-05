@@ -433,7 +433,7 @@ async function executeConfirmedAction(userId, pendingAction) {
         durationHours: pendingAction.durationHours || 2,
       });
       return {
-        reply: `Parking booked! **${booking.slotTitle}** for **${booking.durationHours}h** (${booking.vehicleType}) • Total: **₹${booking.totalAmount}**`,
+        reply: `Parking request sent! **${booking.slotTitle}** for **${booking.durationHours}h** (${booking.vehicleType}) • Total: **₹${booking.totalAmount}**. You will be notified once the host accepts.`,
         cards: [],
         actions: [{ label: 'My Parking', route: '/parking/my', primary: true }],
       };

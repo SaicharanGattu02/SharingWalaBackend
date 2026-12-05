@@ -137,7 +137,7 @@ test('vacateBooking rejects unrelated user with 404', async () => {
   }
 });
 
-test('vacateBooking rejects upcoming booking before start time', async () => {
+test('vacateBooking rejects upcoming booking before start time unless manual', async () => {
   const now = Date.now();
   const row = makeBooking({
     bookingDate: new Date(now + HOUR_MS),
@@ -151,6 +151,33 @@ test('vacateBooking rejects upcoming booking before start time', async () => {
     );
   } finally {
     restore.mock.restore();
+  }
+});
+
+test('vacateBooking allows driver and owner manual emergency vacate on upcoming bookings', async () => {
+  const now = Date.now();
+  const row = makeBooking({
+    bookingDate: new Date(now + HOUR_MS),
+    endAt: new Date(now + 3 * HOUR_MS),
+  });
+  const driverMock = mockTxWith(row);
+  try {
+    const res = await vacateBooking('driver_1', 'bk_1', { manual: true });
+    assert.equal(res.status, 'completed');
+    assert.equal(res.isVacated, true);
+    assert.equal(res.vacatedBy, 'driver');
+  } finally {
+    driverMock.restore.mock.restore();
+  }
+
+  const ownerMock = mockTxWith(row);
+  try {
+    const res = await vacateBooking('owner_1', 'bk_1', { manual: true });
+    assert.equal(res.status, 'completed');
+    assert.equal(res.isVacated, true);
+    assert.equal(res.vacatedBy, 'owner');
+  } finally {
+    ownerMock.restore.mock.restore();
   }
 });
 

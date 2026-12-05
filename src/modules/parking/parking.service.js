@@ -16,11 +16,12 @@ export const MAX_EXTEND_HOURS = 12;
 /** Bookings may start a little in the past to absorb clock skew between phone and server. */
 const START_SKEW_MS = 5 * 60 * 1000;
 
-const ownerSelect = { select: { id: true, displayName: true, phone: true } };
+const ownerSelect = { select: { id: true, displayName: true, avatarUrl: true, phone: true } };
 const customerSelect = {
   select: {
     id: true,
     displayName: true,
+    avatarUrl: true,
     parkingKyc: { select: { status: true } },
   },
 };
@@ -403,8 +404,11 @@ const formatBooking = (booking, now = new Date()) => {
   const vacatedAt = booking.vacatedAt ? new Date(booking.vacatedAt) : null;
   const totalAmount = Number(booking.totalAmount);
   const extensionAmount = Number(booking.extensionAmount || 0);
+  const isPending = booking.status === 'PENDING';
   const isConfirmed = booking.status === 'CONFIRMED';
-  const phase = !isConfirmed
+  const phase = isPending
+    ? 'pending'
+    : !isConfirmed
     ? vacatedAt
       ? 'vacated'
       : booking.status.toLowerCase()
@@ -420,9 +424,13 @@ const formatBooking = (booking, now = new Date()) => {
     slotTitle: slot?.title || slot?.address || 'Parking Slot',
     slotAddress: slot?.address || '',
     slotImage: images.length > 0 ? images[0] : null,
+    ownerId: slot?.ownerId || slot?.owner?.id || '',
     ownerName: slot?.owner?.displayName || 'Parking Host',
+    ownerAvatar: slot?.owner?.avatarUrl ? toAbsoluteUrl(slot.owner.avatarUrl) : null,
     ownerPhone: '',
+    customerId: booking.userId || booking.user?.id || null,
     customerName: booking.user?.displayName || null,
+    customerAvatar: booking.user?.avatarUrl ? toAbsoluteUrl(booking.user.avatarUrl) : null,
     customerKycVerified: booking.user?.parkingKyc?.status === 'APPROVED',
     latitude: slot ? Number(slot.latitude) : 0,
     longitude: slot ? Number(slot.longitude) : 0,
@@ -433,6 +441,9 @@ const formatBooking = (booking, now = new Date()) => {
     vacatedBy: booking.vacatedBy || null,
     isVacated: Boolean(vacatedAt),
     vacatedEarly: Boolean(vacatedAt && vacatedAt < end),
+    acceptedAt: booking.acceptedAt ? new Date(booking.acceptedAt).toISOString() : null,
+    rejectedAt: booking.rejectedAt ? new Date(booking.rejectedAt).toISOString() : null,
+    rejectedReason: booking.rejectedReason || null,
     durationHours: booking.durationHours,
     planType: booking.planType || 'hourly',
     planCount: Number(booking.planCount || booking.durationHours || 1),
@@ -448,9 +459,12 @@ const formatBooking = (booking, now = new Date()) => {
     totalAmount,
     status: booking.status.toLowerCase(),
     phase,
+    canAccept: isPending,
+    canReject: isPending,
     canExtend: isConfirmed && now < end,
     canVacate: isConfirmed && now >= start,
-    canCancel: isConfirmed && now < start,
+    canManualVacate: isConfirmed,
+    canCancel: isPending || (isConfirmed && now < start),
     extensions: Array.isArray(booking.extensions)
       ? booking.extensions.map((e) => ({
           id: e.id,
@@ -516,19 +530,25 @@ export const getMySlots = async (userId) => {
     include: {
       owner: ownerSelect,
       bookings: {
-        where: { status: 'CONFIRMED' },
-        select: { bookingDate: true, durationHours: true, endAt: true },
+        where: { status: { in: ['CONFIRMED', 'PENDING'] } },
+        select: { status: true, bookingDate: true, durationHours: true, endAt: true },
       },
     },
     orderBy: { createdAt: 'desc' },
   });
   return slots.map((s) => {
-    const live = s.bookings.filter((b) => bookingEnd(b) > now);
+    const confirmedLive = s.bookings.filter(
+      (b) => b.status === 'CONFIRMED' && bookingEnd(b) > now
+    );
+    const pendingLive = s.bookings.filter(
+      (b) => b.status === 'PENDING' && bookingEnd(b) > now
+    );
     return {
       ...formatSlot(s),
-      // Bookings that are parked now or still to come, for the owner's card.
-      activeBookingCount: live.filter((b) => new Date(b.bookingDate) <= now).length,
-      upcomingBookingCount: live.filter((b) => new Date(b.bookingDate) > now).length,
+      // Bookings waiting for host review, parked right now, or upcoming.
+      pendingBookingCount: pendingLive.length,
+      activeBookingCount: confirmedLive.filter((b) => new Date(b.bookingDate) <= now).length,
+      upcomingBookingCount: confirmedLive.filter((b) => new Date(b.bookingDate) > now).length,
     };
   });
 };
@@ -831,7 +851,7 @@ export const bookSlot = async (
         endAt: reqEnd,
         pricePerHour,
         totalAmount,
-        status: 'CONFIRMED',
+        status: 'PENDING',
       },
       include: bookingInclude,
     });
@@ -840,9 +860,9 @@ export const bookSlot = async (
   notify({
     userId: booking.slot.ownerId,
     type: 'PARKING_UPDATE',
-    title: 'New parking booking',
-    message: `${booking.user?.displayName || 'A driver'} booked ${booking.slot.title} for ${planSummaryLabel(normalizedPlan, bookedPlanCount, bookedHours, appliedDiscount)} (${money(booking.totalAmount)}).`,
-    data: { route: '/parking/my', bookingId: booking.id, slotId: booking.slotId, tab: 'spaces' },
+    title: 'New parking request',
+    message: `${booking.user?.displayName || 'A driver'} requested ${booking.slot.title} for ${planSummaryLabel(normalizedPlan, bookedPlanCount, bookedHours, appliedDiscount)} (${money(booking.totalAmount)}). Tap to accept or decline.`,
+    data: { route: '/parking/my', bookingId: booking.id, slotId: booking.slotId, tab: 'spaces', action: 'request' },
   });
 
   return formatBooking(booking);
@@ -966,7 +986,110 @@ export const extendBooking = async (userId, bookingId, { hours }) => {
   return formatBooking(updated);
 };
 
-export const vacateBooking = async (userId, bookingId) => {
+export const acceptBooking = async (userId, bookingId) => {
+  const now = new Date();
+  const updated = await prisma.$transaction(async (tx) => {
+    const existing = await tx.parkingBooking.findUnique({
+      where: { id: bookingId },
+      include: bookingInclude,
+    });
+    if (!existing) throw new ApiError(404, 'Parking booking not found');
+    if (existing.slot?.ownerId !== userId) {
+      throw new ApiError(404, 'Booking not found, or it does not belong to your space.');
+    }
+    if (existing.status === 'CONFIRMED') return existing;
+    if (existing.status !== 'PENDING') {
+      throw new ApiError(400, `This request has already been ${existing.status.toLowerCase()}.`);
+    }
+
+    await lockSlot(tx, existing.slotId);
+    const booking = await tx.parkingBooking.findUnique({
+      where: { id: bookingId },
+      include: bookingInclude,
+    });
+    if (!booking) throw new ApiError(404, 'Parking booking not found');
+    if (booking.status === 'CONFIRMED') return booking;
+    if (booking.status !== 'PENDING') {
+      throw new ApiError(400, `This request has already been ${booking.status.toLowerCase()}.`);
+    }
+
+    const start = new Date(booking.bookingDate);
+    const end = bookingEnd(booking);
+    if (end <= now) {
+      throw new ApiError(400, 'This parking request time has already passed.');
+    }
+
+    const conflicts = await findOverlapping(tx, booking.slotId, start, end, booking.id);
+    if (conflicts.length > 0) {
+      throw new ApiError(
+        409,
+        'Another confirmed booking already overlaps these hours.'
+      );
+    }
+
+    return tx.parkingBooking.update({
+      where: { id: bookingId },
+      data: {
+        status: 'CONFIRMED',
+        acceptedAt: now,
+      },
+      include: bookingInclude,
+    });
+  });
+
+  notify({
+    userId: updated.userId,
+    type: 'PARKING_UPDATE',
+    title: 'Parking request accepted!',
+    message: `${updated.slot?.owner?.displayName || 'The host'} approved your parking at ${updated.slot.title} (${money(updated.totalAmount)}).`,
+    data: { route: '/parking/my', bookingId: updated.id, slotId: updated.slotId, tab: 'bookings' },
+  });
+
+  return formatBooking(updated, now);
+};
+
+export const rejectBooking = async (userId, bookingId, { reason } = {}) => {
+  const now = new Date();
+  const cleanReason = typeof reason === 'string' && reason.trim().length > 0 ? reason.trim() : null;
+  const updated = await prisma.$transaction(async (tx) => {
+    const existing = await tx.parkingBooking.findUnique({
+      where: { id: bookingId },
+      include: bookingInclude,
+    });
+    if (!existing) throw new ApiError(404, 'Parking booking not found');
+    if (existing.slot?.ownerId !== userId) {
+      throw new ApiError(404, 'Booking not found, or it does not belong to your space.');
+    }
+    if (existing.status === 'REJECTED') return existing;
+    if (existing.status !== 'PENDING') {
+      throw new ApiError(400, `This request has already been ${existing.status.toLowerCase()}.`);
+    }
+
+    return tx.parkingBooking.update({
+      where: { id: bookingId },
+      data: {
+        status: 'REJECTED',
+        rejectedAt: now,
+        rejectedReason: cleanReason,
+      },
+      include: bookingInclude,
+    });
+  });
+
+  notify({
+    userId: updated.userId,
+    type: 'PARKING_UPDATE',
+    title: 'Parking request declined',
+    message: cleanReason
+      ? `Your request for ${updated.slot.title} was declined: ${cleanReason}`
+      : `Your parking request for ${updated.slot.title} was declined by the host.`,
+    data: { route: '/parking/my', bookingId: updated.id, slotId: updated.slotId, tab: 'history' },
+  });
+
+  return formatBooking(updated, now);
+};
+
+export const vacateBooking = async (userId, bookingId, { manual = false } = {}) => {
   const now = new Date();
   const { updated, isDriver } = await prisma.$transaction(async (tx) => {
     const existing = await tx.parkingBooking.findUnique({
@@ -995,7 +1118,7 @@ export const vacateBooking = async (userId, bookingId) => {
           : 'This parking session has already ended.'
       );
     }
-    if (now < new Date(booking.bookingDate)) {
+    if (!manual && now < new Date(booking.bookingDate)) {
       throw new ApiError(
         400,
         'This booking has not started yet. Cancel it instead if you no longer need it.'
@@ -1047,13 +1170,17 @@ export const cancelBooking = async (userId, bookingId) => {
   if (existing.status === 'CANCELLED') {
     throw new ApiError(400, 'Booking is already cancelled');
   }
-  if (existing.status === 'COMPLETED' || bookingEnd(existing) <= new Date()) {
+  if (existing.status === 'REJECTED') {
+    throw new ApiError(400, 'This request was already declined by the host.');
+  }
+  if (existing.status === 'COMPLETED' || (existing.status === 'CONFIRMED' && bookingEnd(existing) <= new Date())) {
     throw new ApiError(400, 'This parking session has already ended');
   }
-  if (new Date(existing.bookingDate) <= new Date()) {
+  if (existing.status === 'CONFIRMED' && new Date(existing.bookingDate) <= new Date()) {
     throw new ApiError(400, 'This parking session has already started. Vacate the space instead.');
   }
 
+  const wasPending = existing.status === 'PENDING';
   const updated = await prisma.parkingBooking.update({
     where: { id: bookingId },
     data: { status: 'CANCELLED' },
@@ -1063,8 +1190,10 @@ export const cancelBooking = async (userId, bookingId) => {
   notify({
     userId: updated.slot.ownerId,
     type: 'PARKING_UPDATE',
-    title: 'Parking booking cancelled',
-    message: `${updated.user?.displayName || 'A driver'} cancelled their booking at ${updated.slot.title}. Those hours are free again.`,
+    title: wasPending ? 'Parking request cancelled' : 'Parking booking cancelled',
+    message: wasPending
+      ? `${updated.user?.displayName || 'A driver'} withdrew their parking request at ${updated.slot.title}.`
+      : `${updated.user?.displayName || 'A driver'} cancelled their booking at ${updated.slot.title}. Those hours are free again.`,
     data: { route: '/parking/my', bookingId: updated.id, slotId: updated.slotId, tab: 'spaces' },
   });
 

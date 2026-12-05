@@ -56,6 +56,14 @@ export const extendBookingSchema = {
   }),
 };
 
+export const rejectBookingSchema = {
+  body: z
+    .object({
+      reason: z.string().trim().max(300).optional(),
+    })
+    .optional(),
+};
+
 export const submitParkingKycSchema = {
   body: z.object({
     aadhaarNumber: z
