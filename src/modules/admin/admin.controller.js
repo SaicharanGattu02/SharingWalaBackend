@@ -116,12 +116,12 @@ export const deleteUser = asyncHandler(async (req, res) => {
 // ==============================================================================
 
 export const getDrivers = asyncHandler(async (req, res) => {
-  const drivers = await adminService.getDrivers(req.query);
+  const drivers = await adminService.getDrivers(req.query, req);
   res.status(200).json(new ApiResponse(200, drivers, 'Driver profiles retrieved'));
 });
 
 export const getDriverDetails = asyncHandler(async (req, res) => {
-  const driver = await adminService.getDriverDetails(req.params.id);
+  const driver = await adminService.getDriverDetails(req.params.id, req);
   res.status(200).json(new ApiResponse(200, driver, 'Driver details retrieved'));
 });
 
@@ -138,12 +138,12 @@ export const verifyDriverDocument = asyncHandler(async (req, res) => {
 });
 
 export const getParkingKycs = asyncHandler(async (req, res) => {
-  const result = await adminService.getParkingKycs(req.query);
+  const result = await adminService.getParkingKycs(req.query, req);
   res.status(200).json(new ApiResponse(200, result, 'Parking KYC records retrieved'));
 });
 
 export const getParkingKycDetails = asyncHandler(async (req, res) => {
-  const result = await adminService.getParkingKycDetails(req.params.id);
+  const result = await adminService.getParkingKycDetails(req.params.id, req);
   res.status(200).json(new ApiResponse(200, result, 'Parking KYC details retrieved'));
 });
 
@@ -431,7 +431,7 @@ export const getBikerStats = asyncHandler(async (req, res) => {
 });
 
 export const getBikerTrips = asyncHandler(async (req, res) => {
-  const trips = await adminService.getAdminBikerTrips(req.query);
+  const trips = await adminService.getAdminBikerTrips(req.query, req);
   res.status(200).json(new ApiResponse(200, trips, 'Biker trips retrieved'));
 });
 
@@ -451,5 +451,35 @@ export const deleteBikerTrip = asyncHandler(async (req, res) => {
   const ipAddress = req.ip || req.headers['x-forwarded-for'] || req.socket.remoteAddress;
   const result = await adminService.deleteAdminBikerTrip(req.admin.id, req.params.id, ipAddress);
   res.status(200).json(new ApiResponse(200, result, result.message));
+});
+
+// ==============================================================================
+// 14. PARKING SPACES & BOOKINGS MONITORING CONTROLLER
+// ==============================================================================
+
+export const getParkingStats = asyncHandler(async (req, res) => {
+  const stats = await adminService.getParkingStats();
+  res.status(200).json(new ApiResponse(200, stats, 'Parking monitoring stats retrieved'));
+});
+
+export const getParkingSlots = asyncHandler(async (req, res) => {
+  const data = await adminService.getAdminParkingSlots(req.query, req);
+  res.status(200).json(new ApiResponse(200, data, 'Parking spaces retrieved'));
+});
+
+export const toggleParkingSlot = asyncHandler(async (req, res) => {
+  const ipAddress = req.ip || req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+  const result = await adminService.toggleAdminParkingSlot(
+    req.admin.id,
+    req.params.id,
+    req.body?.isAvailable,
+    ipAddress
+  );
+  res.status(200).json(new ApiResponse(200, result, result.message));
+});
+
+export const getParkingBookings = asyncHandler(async (req, res) => {
+  const data = await adminService.getAdminParkingBookings(req.query, req);
+  res.status(200).json(new ApiResponse(200, data, 'Parking bookings retrieved'));
 });
 

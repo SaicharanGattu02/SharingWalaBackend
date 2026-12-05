@@ -806,7 +806,7 @@ export const deleteUser = async (adminId, userId, ipAddress) => {
 // 4. DRIVER & DOCUMENT VERIFICATION
 // ==============================================================================
 
-export const getDrivers = async (query) => {
+export const getDrivers = async (query, req = null) => {
   const { page = 1, limit = 20, search, status } = query;
   const skip = (page - 1) * limit;
 
@@ -856,13 +856,13 @@ export const getDrivers = async (query) => {
         user: driver.user
           ? {
               ...driver.user,
-              avatarUrl: driver.user.avatarUrl ? toAbsoluteUrl(driver.user.avatarUrl) : '',
+              avatarUrl: driver.user.avatarUrl ? toAbsoluteUrl(driver.user.avatarUrl, req) : '',
             }
           : driver.user,
         documents: Array.isArray(driver.documents)
           ? driver.documents.map((doc) => ({
               ...doc,
-              fileUrl: doc.fileUrl ? toAbsoluteUrl(doc.fileUrl) : '',
+              fileUrl: doc.fileUrl ? toAbsoluteUrl(doc.fileUrl, req) : '',
             }))
           : [],
       });
@@ -875,7 +875,7 @@ export const getDrivers = async (query) => {
   );
 };
 
-export const getDriverDetails = async (driverId) => {
+export const getDriverDetails = async (driverId, req = null) => {
   return await withDbTimeout(
     async () => {
       const driver = await prisma.driverProfile.findUnique({
@@ -899,13 +899,13 @@ export const getDriverDetails = async (driverId) => {
         user: driver.user
           ? {
               ...driver.user,
-              avatarUrl: driver.user.avatarUrl ? toAbsoluteUrl(driver.user.avatarUrl) : '',
+              avatarUrl: driver.user.avatarUrl ? toAbsoluteUrl(driver.user.avatarUrl, req) : '',
             }
           : driver.user,
         documents: Array.isArray(driver.documents)
           ? driver.documents.map((doc) => ({
               ...doc,
-              fileUrl: doc.fileUrl ? toAbsoluteUrl(doc.fileUrl) : '',
+              fileUrl: doc.fileUrl ? toAbsoluteUrl(doc.fileUrl, req) : '',
             }))
           : [],
       };
@@ -961,7 +961,7 @@ export const verifyDriver = async (adminId, driverId, { status, rejectionReason 
   );
 };
 
-export const getParkingKycs = async (query) => {
+export const getParkingKycs = async (query, req = null) => {
   const { page = 1, limit = 20, search, status } = query;
   const skip = (page - 1) * limit;
 
@@ -1017,11 +1017,11 @@ export const getParkingKycs = async (query) => {
           user: r.user
             ? {
                 ...r.user,
-                avatarUrl: r.user.avatarUrl ? toAbsoluteUrl(r.user.avatarUrl) : '',
+                avatarUrl: r.user.avatarUrl ? toAbsoluteUrl(r.user.avatarUrl, req) : '',
               }
             : r.user,
-          aadhaarPhotoUrl: r.aadhaarPhotoUrl ? toAbsoluteUrl(r.aadhaarPhotoUrl) : '',
-          selfieUrl: r.selfieUrl ? toAbsoluteUrl(r.selfieUrl) : '',
+          aadhaarPhotoUrl: r.aadhaarPhotoUrl ? toAbsoluteUrl(r.aadhaarPhotoUrl, req) : '',
+          selfieUrl: r.selfieUrl ? toAbsoluteUrl(r.selfieUrl, req) : '',
           phoneVerified: Boolean(r.user?.phoneVerifiedAt) && r.phoneVerified,
         })),
       };
@@ -1029,7 +1029,7 @@ export const getParkingKycs = async (query) => {
   );
 };
 
-export const getParkingKycDetails = async (kycId) => {
+export const getParkingKycDetails = async (kycId, req = null) => {
   return await withDbTimeout(
     async () => {
       const kyc = await prisma.parkingKyc.findUnique({
@@ -1060,11 +1060,11 @@ export const getParkingKycDetails = async (kycId) => {
         user: kyc.user
           ? {
               ...kyc.user,
-              avatarUrl: kyc.user.avatarUrl ? toAbsoluteUrl(kyc.user.avatarUrl) : '',
+              avatarUrl: kyc.user.avatarUrl ? toAbsoluteUrl(kyc.user.avatarUrl, req) : '',
             }
           : kyc.user,
-        aadhaarPhotoUrl: kyc.aadhaarPhotoUrl ? toAbsoluteUrl(kyc.aadhaarPhotoUrl) : '',
-        selfieUrl: kyc.selfieUrl ? toAbsoluteUrl(kyc.selfieUrl) : '',
+        aadhaarPhotoUrl: kyc.aadhaarPhotoUrl ? toAbsoluteUrl(kyc.aadhaarPhotoUrl, req) : '',
+        selfieUrl: kyc.selfieUrl ? toAbsoluteUrl(kyc.selfieUrl, req) : '',
         phoneVerified: Boolean(kyc.user?.phoneVerifiedAt) && kyc.phoneVerified,
       };
     }
@@ -2380,7 +2380,7 @@ export const getBikerStats = async () => {
   });
 };
 
-export const getAdminBikerTrips = async (query = {}) => {
+export const getAdminBikerTrips = async (query = {}, req = null) => {
   const { search = '', status = '' } = query;
   const q = String(search || '').trim();
   const st = String(status || '').trim().toUpperCase();
@@ -2421,7 +2421,7 @@ export const getAdminBikerTrips = async (query = {}) => {
       id: t.id,
       title: t.title,
       description: t.description,
-      coverImageUrl: t.coverImageUrl,
+      coverImageUrl: t.coverImageUrl ? toAbsoluteUrl(t.coverImageUrl, req) : '',
       status: t.status,
       startDate: t.startDate?.toISOString() || '',
       endDate: t.endDate?.toISOString() || '',
@@ -2434,7 +2434,7 @@ export const getAdminBikerTrips = async (query = {}) => {
       durationDays: t.durationDays,
       organizerId: t.organizerId,
       organizerName: t.organizer?.displayName || 'Biker',
-      organizerAvatar: t.organizer?.avatarUrl || null,
+      organizerAvatar: t.organizer?.avatarUrl ? toAbsoluteUrl(t.organizer.avatarUrl, req) : null,
       organizerPhone: t.organizer?.phone || null,
       minEngineCc: t.requirements?.minEngineCc || 150,
       helmetMandatory: t.requirements?.helmetMandatory ?? true,
@@ -2494,6 +2494,298 @@ export const deleteAdminBikerTrip = async (adminId, tripId, ipAddress) => {
   });
 
   return { message: 'Bike trip removed successfully' };
+};
+
+// ==============================================================================
+// 14. PARKING SPACES & BOOKINGS MONITORING
+// ==============================================================================
+
+export const getParkingStats = async () => {
+  return await withDbTimeout(async () => {
+    const now = new Date();
+    const [
+      totalSpaces,
+      activeSpaces,
+      inactiveSpaces,
+      totalBookings,
+      pendingRequests,
+      confirmedBookings,
+      completedBookings,
+      cancelledBookings,
+      occupiedBookings,
+      revenueAgg,
+    ] = await Promise.all([
+      prisma.parkingSlot.count(),
+      prisma.parkingSlot.count({ where: { isAvailable: true } }),
+      prisma.parkingSlot.count({ where: { isAvailable: false } }),
+      prisma.parkingBooking.count(),
+      prisma.parkingBooking.count({ where: { status: 'PENDING' } }),
+      prisma.parkingBooking.count({ where: { status: 'CONFIRMED' } }),
+      prisma.parkingBooking.count({ where: { status: 'COMPLETED' } }),
+      prisma.parkingBooking.count({ where: { status: { in: ['CANCELLED', 'REJECTED'] } } }),
+      prisma.parkingBooking.findMany({
+        where: {
+          status: 'CONFIRMED',
+          bookingDate: { lte: now },
+        },
+        select: { slotId: true, bookingDate: true, durationHours: true, endAt: true },
+      }),
+      prisma.parkingBooking.aggregate({
+        where: { status: { in: ['CONFIRMED', 'COMPLETED'] } },
+        _sum: { totalAmount: true },
+      }),
+    ]);
+
+    const occupiedSlotIds = new Set(
+      occupiedBookings
+        .filter((b) => {
+          const end = b.endAt
+            ? new Date(b.endAt)
+            : new Date(new Date(b.bookingDate).getTime() + Number(b.durationHours || 1) * 3600 * 1000);
+          return end > now;
+        })
+        .map((b) => b.slotId)
+    );
+
+    return {
+      totalSpaces,
+      activeSpaces,
+      inactiveSpaces,
+      occupiedNow: occupiedSlotIds.size,
+      totalBookings,
+      pendingRequests,
+      confirmedBookings,
+      completedBookings,
+      cancelledBookings,
+      totalRevenue: Number(revenueAgg?._sum?.totalAmount || 0),
+    };
+  });
+};
+
+export const getAdminParkingSlots = async (query = {}, req = null) => {
+  const page = Math.max(1, Number.parseInt(query?.page, 10) || 1);
+  const limit = Math.min(100, Math.max(1, Number.parseInt(query?.limit, 10) || 20));
+  const skip = (page - 1) * limit;
+  const search = String(query?.search || '').trim();
+  const status = String(query?.status || 'ALL').trim().toUpperCase();
+  const now = new Date();
+
+  return await withDbTimeout(async () => {
+    const where = {};
+    if (status === 'AVAILABLE') where.isAvailable = true;
+    else if (status === 'UNAVAILABLE') where.isAvailable = false;
+    else if (status === 'OCCUPIED') {
+      where.bookings = {
+        some: {
+          status: 'CONFIRMED',
+          bookingDate: { lte: now },
+        },
+      };
+    }
+
+    if (search) {
+      where.OR = [
+        { title: { contains: search } },
+        { address: { contains: search } },
+        { owner: { displayName: { contains: search } } },
+        { owner: { phone: { contains: search } } },
+      ];
+    }
+
+    const [total, slots] = await Promise.all([
+      prisma.parkingSlot.count({ where }),
+      prisma.parkingSlot.findMany({
+        where,
+        skip,
+        take: limit,
+        orderBy: { createdAt: 'desc' },
+        include: {
+          owner: {
+            select: { id: true, displayName: true, phone: true, avatarUrl: true },
+          },
+          bookings: {
+            select: {
+              id: true,
+              status: true,
+              bookingDate: true,
+              durationHours: true,
+              endAt: true,
+              totalAmount: true,
+            },
+          },
+        },
+      }),
+    ]);
+
+    const items = slots.map((slot) => {
+      const images = Array.isArray(slot.images)
+        ? slot.images.map((img) => toAbsoluteUrl(String(img || ''), req)).filter(Boolean)
+        : [];
+      const vehicleTypes = Array.isArray(slot.vehicleTypes)
+        ? slot.vehicleTypes.map((v) => String(v))
+        : [];
+
+      const activeBookings = (slot.bookings || []).filter((b) => {
+        if (b.status !== 'CONFIRMED') return false;
+        const end = b.endAt
+          ? new Date(b.endAt)
+          : new Date(new Date(b.bookingDate).getTime() + Number(b.durationHours || 1) * 3600 * 1000);
+        return end > now;
+      });
+      const occupiedNow = activeBookings.some((b) => new Date(b.bookingDate) <= now);
+      const revenue = (slot.bookings || [])
+        .filter((b) => b.status === 'CONFIRMED' || b.status === 'COMPLETED')
+        .reduce((acc, b) => acc + Number(b.totalAmount || 0), 0);
+
+      return {
+        id: slot.id,
+        title: slot.title,
+        address: slot.address,
+        latitude: Number(slot.latitude),
+        longitude: Number(slot.longitude),
+        vehicleTypes,
+        pricePerHour: Number(slot.pricePerHour),
+        isAvailable: slot.isAvailable,
+        occupiedNow,
+        activeBookingCount: activeBookings.length,
+        pendingRequestsCount: (slot.bookings || []).filter((b) => b.status === 'PENDING').length,
+        totalBookingsCount: (slot.bookings || []).length,
+        revenue: Number(revenue.toFixed(2)),
+        images,
+        ownerId: slot.ownerId,
+        ownerName: slot.owner?.displayName || 'Host',
+        ownerPhone: slot.owner?.phone || '',
+        ownerAvatar: slot.owner?.avatarUrl ? toAbsoluteUrl(slot.owner.avatarUrl, req) : '',
+        createdAt: slot.createdAt?.toISOString() || '',
+      };
+    });
+
+    return {
+      pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
+      slots: items,
+    };
+  });
+};
+
+export const toggleAdminParkingSlot = async (adminId, slotId, isAvailable, ipAddress) => {
+  return await withDbTimeout(async () => {
+    const slot = await prisma.parkingSlot.findUnique({ where: { id: slotId } });
+    if (!slot) throw new ApiError(404, 'Parking space not found');
+
+    const nextAvailable = typeof isAvailable === 'boolean' ? isAvailable : !slot.isAvailable;
+    await prisma.parkingSlot.update({
+      where: { id: slotId },
+      data: { isAvailable: nextAvailable },
+    });
+
+    await logAdminActivity({
+      adminId,
+      action: 'PARKING_SLOT_TOGGLED',
+      entityType: 'PARKING_SLOT',
+      entityId: slotId,
+      oldValues: { isAvailable: slot.isAvailable },
+      newValues: { isAvailable: nextAvailable },
+      ipAddress,
+    });
+
+    return {
+      id: slotId,
+      isAvailable: nextAvailable,
+      message: nextAvailable ? 'Parking space enabled' : 'Parking space paused',
+    };
+  });
+};
+
+export const getAdminParkingBookings = async (query = {}, req = null) => {
+  const page = Math.max(1, Number.parseInt(query?.page, 10) || 1);
+  const limit = Math.min(100, Math.max(1, Number.parseInt(query?.limit, 10) || 20));
+  const skip = (page - 1) * limit;
+  const search = String(query?.search || '').trim();
+  const status = String(query?.status || 'ALL').trim().toUpperCase();
+  const slotId = String(query?.slotId || '').trim();
+
+  return await withDbTimeout(async () => {
+    const where = {};
+    if (status && status !== 'ALL') {
+      where.status = status;
+    }
+    if (slotId) where.slotId = slotId;
+    if (search) {
+      where.OR = [
+        { slot: { title: { contains: search } } },
+        { slot: { address: { contains: search } } },
+        { slot: { owner: { displayName: { contains: search } } } },
+        { user: { displayName: { contains: search } } },
+        { user: { phone: { contains: search } } },
+      ];
+    }
+
+    const [total, bookings] = await Promise.all([
+      prisma.parkingBooking.count({ where }),
+      prisma.parkingBooking.findMany({
+        where,
+        skip,
+        take: limit,
+        orderBy: { createdAt: 'desc' },
+        include: {
+          slot: {
+            include: {
+              owner: { select: { id: true, displayName: true, phone: true, avatarUrl: true } },
+            },
+          },
+          user: {
+            select: {
+              id: true,
+              displayName: true,
+              phone: true,
+              avatarUrl: true,
+              parkingKyc: { select: { status: true } },
+              driverProfile: { select: { licenseNumber: true, verificationStatus: true } },
+            },
+          },
+        },
+      }),
+    ]);
+
+    const items = bookings.map((b) => {
+      const end = b.endAt
+        ? new Date(b.endAt)
+        : new Date(new Date(b.bookingDate).getTime() + Number(b.durationHours || 1) * 3600 * 1000);
+      const dlOk =
+        Boolean(b.user?.driverProfile?.licenseNumber) &&
+        !String(b.user.driverProfile.licenseNumber).startsWith('DL_') &&
+        b.user.driverProfile.verificationStatus === 'APPROVED';
+      return {
+        id: b.id,
+        slotId: b.slotId,
+        slotTitle: b.slot?.title || 'Parking Space',
+        slotAddress: b.slot?.address || '',
+        ownerName: b.slot?.owner?.displayName || 'Host',
+        ownerPhone: b.slot?.owner?.phone || '',
+        customerId: b.userId,
+        customerName: b.user?.displayName || 'Driver',
+        customerPhone: b.user?.phone || '',
+        customerAvatar: b.user?.avatarUrl ? toAbsoluteUrl(b.user.avatarUrl, req) : '',
+        customerKycVerified: b.user?.parkingKyc?.status === 'APPROVED' || dlOk,
+        vehicleType: b.vehicleType,
+        planType: b.planType || 'hourly',
+        durationHours: b.durationHours,
+        totalAmount: Number(b.totalAmount),
+        status: b.status,
+        bookingDate: b.bookingDate?.toISOString() || '',
+        endAt: end.toISOString(),
+        vacatedAt: b.vacatedAt?.toISOString() || null,
+        vacatedBy: b.vacatedBy || null,
+        rejectedReason: b.rejectedReason || null,
+        createdAt: b.createdAt?.toISOString() || '',
+      };
+    });
+
+    return {
+      pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
+      bookings: items,
+    };
+  });
 };
 
 

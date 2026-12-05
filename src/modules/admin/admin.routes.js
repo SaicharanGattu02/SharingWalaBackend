@@ -467,5 +467,14 @@ router.get('/bikers/trips', adminController.getBikerTrips);
 router.patch('/bikers/trips/:id/status', adminController.updateBikerTripStatus);
 router.delete('/bikers/trips/:id', adminController.deleteBikerTrip);
 
+// ==============================================================================
+// 15. PARKING SPACES & BOOKINGS MONITORING
+// ==============================================================================
+
+router.get('/parking/stats', adminController.getParkingStats);
+router.get('/parking/slots', adminController.getParkingSlots);
+router.patch('/parking/slots/:id/availability', adminController.toggleParkingSlot);
+router.get('/parking/bookings', adminController.getParkingBookings);
+
 export default router;
 
