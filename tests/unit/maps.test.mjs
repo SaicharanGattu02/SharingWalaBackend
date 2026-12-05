@@ -6,6 +6,8 @@ import {
   reverseGeocodeSchema,
   geocodeSchema,
   computeRouteSchema,
+  saveRecentSearchSchema,
+  deleteRecentSearchSchema,
 } from '../../src/modules/maps/maps.validation.js';
 
 test('maps autocomplete validation enforces input and coordinate bounds', () => {
@@ -56,4 +58,28 @@ test('maps computeRoute validation checks origin, destination, and intermediates
   });
   assert.equal(ok.isBike, true);
   assert.equal(ok.intermediates.length, 1);
+});
+
+test('maps recent searches validation checks name, coordinates, targetField and id', () => {
+  assert.throws(() => saveRecentSearchSchema.body.parse({ name: '   ' }));
+  assert.throws(() =>
+    saveRecentSearchSchema.body.parse({ name: 'Cyber Towers', latitude: 95, longitude: 78 })
+  );
+  assert.throws(() =>
+    saveRecentSearchSchema.body.parse({ name: 'Cyber Towers', targetField: 'invalid' })
+  );
+
+  const valid = saveRecentSearchSchema.body.parse({
+    name: 'Madhapur Metro Station',
+    subtitle: 'Near Durgam Cheruvu, Hyderabad',
+    placeId: 'ChIJ123456',
+    latitude: 17.4375,
+    longitude: 78.3984,
+    targetField: 'origin',
+  });
+  assert.equal(valid.name, 'Madhapur Metro Station');
+  assert.equal(valid.targetField, 'origin');
+
+  assert.throws(() => deleteRecentSearchSchema.params.parse({ id: '' }));
+  assert.ok(deleteRecentSearchSchema.params.parse({ id: 'cm123abc' }));
 });

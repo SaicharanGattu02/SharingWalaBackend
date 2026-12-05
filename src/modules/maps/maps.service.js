@@ -1,4 +1,5 @@
 import { env } from '../../config/env.js';
+import { prisma, withDbTimeout } from '../../config/db.js';
 import { ApiError } from '../../utils/apiError.js';
 
 const PLACES_AUTOCOMPLETE_URL = 'https://places.googleapis.com/v1/places:autocomplete';
@@ -407,4 +408,124 @@ export const geocodeAddress = async ({ address, nearLat, nearLng }) => {
   }
 
   throw new ApiError(404, 'Could not resolve coordinates for this address');
+};
+
+const MAX_RECENT_SEARCHES_PER_USER = 10;
+
+const serializeRecentSearch = (row) => ({
+  id: row.id,
+  name: row.name,
+  subtitle: row.subtitle || '',
+  placeId: row.placeId || '',
+  latitude: row.latitude != null ? Number(row.latitude) : null,
+  longitude: row.longitude != null ? Number(row.longitude) : null,
+  targetField: row.targetField || null,
+  searchCount: row.searchCount || 1,
+  lastUsedAt: row.lastUsedAt?.toISOString() || '',
+});
+
+export const getRecentSearches = async (userId) => {
+  return await withDbTimeout(async () => {
+    const rows = await prisma.recentPlaceSearch.findMany({
+      where: { userId },
+      orderBy: { lastUsedAt: 'desc' },
+      take: MAX_RECENT_SEARCHES_PER_USER,
+    });
+    return rows.map(serializeRecentSearch);
+  });
+};
+
+export const saveRecentSearch = async (userId, data) => {
+  const name = String(data.name || '').trim().slice(0, 255);
+  if (!name || name.toLowerCase() === 'current location') {
+    throw new ApiError(400, 'Valid place name is required');
+  }
+  const subtitle = String(data.subtitle || '').trim().slice(0, 500);
+  const placeId = data.placeId ? String(data.placeId).trim().slice(0, 300) : null;
+  const lat =
+    data.latitude != null && Number.isFinite(Number(data.latitude))
+      ? Number(data.latitude)
+      : null;
+  const lng =
+    data.longitude != null && Number.isFinite(Number(data.longitude))
+      ? Number(data.longitude)
+      : null;
+  const targetField = data.targetField || null;
+
+  return await withDbTimeout(async () => {
+    const existing = await prisma.recentPlaceSearch.findFirst({
+      where: {
+        userId,
+        OR: [
+          ...(placeId ? [{ placeId }] : []),
+          { name },
+        ],
+      },
+      orderBy: { lastUsedAt: 'desc' },
+    });
+
+    let saved;
+    if (existing) {
+      saved = await prisma.recentPlaceSearch.update({
+        where: { id: existing.id },
+        data: {
+          name,
+          subtitle: subtitle || existing.subtitle,
+          placeId: placeId || existing.placeId,
+          latitude: lat ?? existing.latitude,
+          longitude: lng ?? existing.longitude,
+          targetField: targetField || existing.targetField,
+          searchCount: { increment: 1 },
+          lastUsedAt: new Date(),
+        },
+      });
+    } else {
+      saved = await prisma.recentPlaceSearch.create({
+        data: {
+          userId,
+          name,
+          subtitle,
+          placeId,
+          latitude: lat,
+          longitude: lng,
+          targetField,
+          searchCount: 1,
+          lastUsedAt: new Date(),
+        },
+      });
+
+      // Keep recent search history bounded per user
+      const extraRows = await prisma.recentPlaceSearch.findMany({
+        where: { userId },
+        orderBy: { lastUsedAt: 'desc' },
+        skip: MAX_RECENT_SEARCHES_PER_USER,
+        select: { id: true },
+      });
+      if (extraRows.length > 0) {
+        await prisma.recentPlaceSearch.deleteMany({
+          where: { id: { in: extraRows.map((r) => r.id) } },
+        });
+      }
+    }
+
+    return serializeRecentSearch(saved);
+  });
+};
+
+export const deleteRecentSearch = async (userId, id) => {
+  return await withDbTimeout(async () => {
+    const deleted = await prisma.recentPlaceSearch.deleteMany({
+      where: { id, userId },
+    });
+    return { deleted: deleted.count > 0, id };
+  });
+};
+
+export const clearRecentSearches = async (userId) => {
+  return await withDbTimeout(async () => {
+    const deleted = await prisma.recentPlaceSearch.deleteMany({
+      where: { userId },
+    });
+    return { cleared: true, count: deleted.count };
+  });
 };

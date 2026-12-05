@@ -54,3 +54,20 @@ export const computeRouteSchema = {
       .optional(),
   }),
 };
+
+export const saveRecentSearchSchema = {
+  body: z.object({
+    name: z.string().trim().min(1, 'Place name is required').max(255),
+    subtitle: z.string().trim().max(500).optional().default(''),
+    placeId: z.string().trim().max(300).optional().nullable(),
+    latitude: latSchema.optional().nullable(),
+    longitude: lngSchema.optional().nullable(),
+    targetField: z.enum(['origin', 'destination']).optional().nullable(),
+  }),
+};
+
+export const deleteRecentSearchSchema = {
+  params: z.object({
+    id: z.string().trim().min(1, 'Recent search ID is required').max(100),
+  }),
+};

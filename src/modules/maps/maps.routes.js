@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { optionalAuthenticate } from '../../middlewares/auth.middleware.js';
+import { authenticate, optionalAuthenticate } from '../../middlewares/auth.middleware.js';
 import { validate } from '../../middlewares/validate.middleware.js';
 import {
   autocompleteSchema,
@@ -7,6 +7,8 @@ import {
   reverseGeocodeSchema,
   geocodeSchema,
   computeRouteSchema,
+  saveRecentSearchSchema,
+  deleteRecentSearchSchema,
 } from './maps.validation.js';
 import * as mapsController from './maps.controller.js';
 
@@ -45,6 +47,32 @@ router.post(
   optionalAuthenticate,
   validate(computeRouteSchema),
   mapsController.computeRoute
+);
+
+router.get(
+  '/recent-searches',
+  authenticate,
+  mapsController.getRecentSearches
+);
+
+router.post(
+  '/recent-searches',
+  authenticate,
+  validate(saveRecentSearchSchema),
+  mapsController.saveRecentSearch
+);
+
+router.delete(
+  '/recent-searches/:id',
+  authenticate,
+  validate(deleteRecentSearchSchema),
+  mapsController.deleteRecentSearch
+);
+
+router.delete(
+  '/recent-searches',
+  authenticate,
+  mapsController.clearRecentSearches
 );
 
 export default router;

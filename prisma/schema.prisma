@@ -346,6 +346,7 @@ model User {
   parkingBookings      ParkingBooking[]           @relation("ParkingUserBookings")
   walaAiSessions       WalaAiSession[]
   walaAiMessages       WalaAiMessage[]
+  recentPlaceSearches  RecentPlaceSearch[]
 
   @@index([status, deletedAt])
   @@index([createdAt])
@@ -1419,6 +1420,26 @@ model WalaAiMessage {
   @@index([sessionId, createdAt])
   @@index([userId, createdAt])
   @@map("wala_ai_messages")
+}
+
+model RecentPlaceSearch {
+  id          String   @id @default(cuid())
+  userId      String   @map("user_id")
+  name        String   @db.VarChar(255)
+  subtitle    String   @default("") @db.VarChar(500)
+  placeId     String?  @map("place_id") @db.VarChar(300)
+  latitude    Decimal? @db.Decimal(10, 7)
+  longitude   Decimal? @db.Decimal(10, 7)
+  targetField String?  @map("target_field") @db.VarChar(30)
+  searchCount Int      @default(1) @map("search_count")
+  lastUsedAt  DateTime @default(now()) @map("last_used_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, lastUsedAt])
+  @@index([userId, placeId])
+  @@map("recent_place_searches")
 }
 
 
