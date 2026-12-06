@@ -2752,29 +2752,24 @@ export const purgeExpiredReels = () => {
   strangerReels = strangerReels.filter((r) => {
     let isExpired = false;
 
-    // 1. Explicit expiresAt ISO date
+    // Evaluate the most authoritative expiration source only:
+    // 1. Explicit expiresAt ISO date -> 2. Explicit dueDate -> 3. Linked trip date
     if (r.expiresAt) {
       const expDate = new Date(r.expiresAt);
-      if (!isNaN(expDate.getTime()) && expDate.getTime() < now) {
-        isExpired = true;
+      if (!isNaN(expDate.getTime())) {
+        isExpired = expDate.getTime() < now;
       }
-    }
-
-    // 2. Trip Due Date
-    if (!isExpired && r.dueDate) {
+    } else if (r.dueDate) {
       const parsedDue = parseDateTime(r.dueDate);
-      if (parsedDue && parsedDue.getTime() < now) {
-        isExpired = true;
+      if (parsedDue) {
+        isExpired = parsedDue.getTime() < now;
       }
-    }
-
-    // 3. Fallback to linked trip's departure date
-    if (!isExpired && r.tripId) {
+    } else if (r.tripId) {
       const linked = strangerTrips.find((t) => t.id === r.tripId);
       if (linked && linked.date) {
         const tripDt = parseDateTime(linked.date, linked.time);
-        if (tripDt && tripDt.getTime() < now) {
-          isExpired = true;
+        if (tripDt) {
+          isExpired = tripDt.getTime() < now;
         }
       }
     }
@@ -2820,7 +2815,7 @@ export const getStrangerReels = async (userId = null, req = null) => {
 
   return strangerReels
     .map((r, idx) => {
-    const linkedTrip = strangerTrips.find((t) => t.id === r.tripId) || strangerTrips[0];
+    const linkedTrip = r.tripId ? strangerTrips.find((t) => t.id === r.tripId) : null;
     const isLiked = Array.isArray(r.likedUserIds) && userId
       ? r.likedUserIds.includes(userId)
       : (r.isLiked || false);
@@ -2841,7 +2836,7 @@ export const getStrangerReels = async (userId = null, req = null) => {
       isOwner,
       isHost: isOwner,
       commentsCount: Array.isArray(r.comments) ? r.comments.length : (r.commentsCount || 0),
-      trip: publicTripView(linkedTrip),
+      trip: linkedTrip ? publicTripView(linkedTrip) : null,
       dueDate: r.dueDate || linkedTrip?.date || null,
       expiresAt: r.expiresAt || null,
     };
@@ -2852,7 +2847,7 @@ export const getStrangerReels = async (userId = null, req = null) => {
 
 export const createStrangerReel = async (userId, data, req = null) => {
   const user = userId ? await prisma.user.findUnique({ where: { id: userId } }).catch(() => null) : null;
-  const linkedTrip = strangerTrips.find((t) => t.id === data.tripId) || strangerTrips[0];
+  const linkedTrip = data.tripId ? strangerTrips.find((t) => t.id === data.tripId) : null;
 
   const newReelId = `reel_${Date.now()}`;
   const absoluteVideoUrl = toAbsoluteVideoUrl(data.videoUrl, data.vibe, newReelId, req);
@@ -2901,9 +2896,9 @@ export const createStrangerReel = async (userId, data, req = null) => {
     likedUserIds: [userId],
     comments: [],
     commentsCount: 0,
-    tripId: linkedTrip.id,
-    trip: linkedTrip,
-    dueDate: data.dueDate || linkedTrip.date || null,
+    tripId: linkedTrip?.id || null,
+    trip: linkedTrip || null,
+    dueDate: data.dueDate || linkedTrip?.date || null,
     expiresAt: computedExpiresAt,
     createdAt: new Date().toISOString(),
   };

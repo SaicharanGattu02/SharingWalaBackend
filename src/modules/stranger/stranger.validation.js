@@ -81,8 +81,8 @@ export const createStrangerReelSchema = {
     vibe: z.enum(['weekendGetaway', 'intercityCommute', 'roadTrip', 'backpacking', 'cityExplore', 'eventConcert']).default('weekendGetaway'),
     caption: z.string().max(500),
     audioTrack: z.string().default('Original Sound'),
-    tripId: z.string().optional(),
-    dueDate: z.string().optional(),
-    expiresAt: z.string().optional(),
+    tripId: z.string().nullish(),
+    dueDate: z.string().nullish(),
+    expiresAt: z.string().nullish(),
   }),
 };
