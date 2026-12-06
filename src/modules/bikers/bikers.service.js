@@ -286,7 +286,36 @@ export const getBikerTripById = async (tripId, currentUserId = null) => {
   return serializeBikerTrip(trip, currentUserId);
 };
 
+const ensureApprovedRiderKyc = async (userId) => {
+  const profile = await prisma.driverProfile.findUnique({
+    where: { userId },
+    select: { verificationStatus: true, licenseNumber: true },
+  });
+  const hasRealLicense =
+    Boolean(profile?.licenseNumber) &&
+    !String(profile.licenseNumber).startsWith('DL_');
+  if (!profile || profile.verificationStatus !== 'APPROVED' || !hasRealLicense) {
+    if (profile?.verificationStatus === 'PENDING') {
+      throw new ApiError(
+        403,
+        'Your Driving License KYC is under review. You can join or host bike trips once approved.'
+      );
+    }
+    if (profile?.verificationStatus === 'REJECTED') {
+      throw new ApiError(
+        403,
+        'Your Driving License KYC was rejected. Please re-submit your Driving License & selfie before riding in Bikers Club.'
+      );
+    }
+    throw new ApiError(
+      403,
+      'Driving License KYC is required because riders drive their own vehicle in Bikers Club. Please complete Rider KYC first.'
+    );
+  }
+};
+
 export const createBikerTrip = async (userId, data) => {
+  await ensureApprovedRiderKyc(userId);
   const startDate = parseDateOrDefault(data.startDate, new Date(Date.now() + 2 * 24 * 3600 * 1000));
   const endDate = parseDateOrDefault(data.endDate, startDate);
   const diffDays = Math.max(
@@ -489,6 +518,8 @@ export const joinBikerTrip = async (userId, tripId, body = {}) => {
       throw new ApiError(400, 'The organizer declined your request for this bike trip.');
     }
   }
+
+  await ensureApprovedRiderKyc(userId);
 
   const note = String(body.note || body.userNotes || body.notes || '').trim().slice(0, 300) ||
     'Excited to ride along! Ready with gear & docs.';
