@@ -7,6 +7,7 @@ import { getIO } from '../../config/socket.js';
 import { getIceServers } from '../../config/turn.js';
 import * as chatService from './chat.service.js';
 import * as privacy from './chat.privacy.service.js';
+import * as globalChat from './globalChat.service.js';
 
 export const getOrCreateDirectChat = asyncHandler(async (req, res) => {
   const recipientId = req.body.recipientUserId || req.body.recipientId || req.body.peerUserId || req.body.userId;
@@ -175,4 +176,32 @@ export const blockUser = asyncHandler(async (req, res) => {
 export const unblockUser = asyncHandler(async (req, res) => {
   const result = await privacy.unblockUser(req.user.id, req.params.userId);
   res.status(200).json(new ApiResponse(200, result, result.message));
+});
+
+// --- Global Live Chat ------------------------------------------------------
+export const getGlobalRooms = asyncHandler(async (req, res) => {
+  let io = null;
+  try { io = getIO(); } catch (_) {}
+  const rooms = globalChat.getGlobalRooms(io);
+  res.status(200).json(new ApiResponse(200, rooms, 'Global chat rooms retrieved'));
+});
+
+export const getGlobalMessages = asyncHandler(async (req, res) => {
+  let io = null;
+  try { io = getIO(); } catch (_) {}
+  const data = globalChat.getGlobalMessages(req.query.room, io);
+  res.status(200).json(new ApiResponse(200, data, 'Global chat messages retrieved'));
+});
+
+export const postGlobalMessage = asyncHandler(async (req, res) => {
+  let io = null;
+  try { io = getIO(); } catch (_) {}
+  const msg = await globalChat.postGlobalMessage({
+    userId: req.user.id,
+    roomId: req.body?.room,
+    text: req.body?.text,
+    replyTo: req.body?.replyTo,
+    io,
+  });
+  res.status(201).json(new ApiResponse(201, msg, 'Message sent to global chat'));
 });

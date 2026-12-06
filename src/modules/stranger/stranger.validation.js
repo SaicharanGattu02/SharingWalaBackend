@@ -82,6 +82,7 @@ export const createStrangerReelSchema = {
     caption: z.string().max(500),
     audioTrack: z.string().default('Original Sound'),
     tripId: z.string().nullish(),
+    startDate: z.string().nullish(),
     dueDate: z.string().nullish(),
     expiresAt: z.string().nullish(),
   }),

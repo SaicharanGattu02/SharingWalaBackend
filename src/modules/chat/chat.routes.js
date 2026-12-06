@@ -33,4 +33,9 @@ router.get('/blocked', chatController.getBlockedUsers);
 router.post('/users/:userId/block', chatController.blockUser);
 router.delete('/users/:userId/block', chatController.unblockUser);
 
+// Global live chat rooms & messages
+router.get('/global/rooms', chatController.getGlobalRooms);
+router.get('/global/messages', chatController.getGlobalMessages);
+router.post('/global/messages', chatController.postGlobalMessage);
+
 export default router;

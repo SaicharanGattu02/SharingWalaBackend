@@ -2898,6 +2898,7 @@ export const createStrangerReel = async (userId, data, req = null) => {
     commentsCount: 0,
     tripId: linkedTrip?.id || null,
     trip: linkedTrip || null,
+    startDate: data.startDate || null,
     dueDate: data.dueDate || linkedTrip?.date || null,
     expiresAt: computedExpiresAt,
     createdAt: new Date().toISOString(),

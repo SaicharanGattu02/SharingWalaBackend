@@ -12,6 +12,11 @@ import {
   markUserDelivered,
 } from './chat.presence.js';
 import { hasBlocked, recipientsWhoBlocked, unhideConversationFor } from './chat.privacy.service.js';
+import {
+  getRoomOnlineCount,
+  normalizeGlobalRoom,
+  postGlobalMessage,
+} from './globalChat.service.js';
 import { sendIncomingCallPush, sendCallEndedPush, sendVoipCallEnded, registerUserFcmToken } from '../../config/firebase.js';
 import { createNotification } from '../notification/notification.service.js';
 import {
@@ -880,6 +885,51 @@ export const registerChatSocketHandlers = (io, socket) => {
     const targets = await resolveTargetUsers(toUserId, null, userId);
     const targetId = targets[0] || toUserId;
     dispatchCallEnded({ actorId: userId, targetId, reason, callId });
+  });
+
+  socket.on('global:join', (payload = {}) => {
+    const room = normalizeGlobalRoom(payload?.room);
+    for (const joined of socket.rooms) {
+      if (joined.startsWith('global:') && joined !== `global:${room}`) {
+        socket.leave(joined);
+        const oldRoom = joined.slice('global:'.length);
+        io.to(joined).emit('global:online', {
+          room: oldRoom,
+          onlineCount: getRoomOnlineCount(io, oldRoom),
+        });
+      }
+    }
+    socket.join(`global:${room}`);
+    io.to(`global:${room}`).emit('global:online', {
+      room,
+      onlineCount: getRoomOnlineCount(io, room),
+    });
+  });
+
+  socket.on('global:leave', (payload = {}) => {
+    const room = normalizeGlobalRoom(payload?.room);
+    socket.leave(`global:${room}`);
+    io.to(`global:${room}`).emit('global:online', {
+      room,
+      onlineCount: getRoomOnlineCount(io, room),
+    });
+  });
+
+  socket.on('global:send', async (payload = {}, ack) => {
+    try {
+      const msg = await postGlobalMessage({
+        userId,
+        roomId: payload?.room,
+        text: payload?.text,
+        replyTo: payload?.replyTo,
+        io,
+      });
+      if (typeof ack === 'function') ack({ ok: true, message: msg });
+    } catch (err) {
+      if (typeof ack === 'function') {
+        ack({ ok: false, error: err?.message || 'Could not send message' });
+      }
+    }
   });
 
   socket.on('disconnect', () => {
