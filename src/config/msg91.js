@@ -8,10 +8,12 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const OTP_SESSIONS_FILE = path.join(__dirname, 'otp_sessions.json');
 
-// Recognized test phone number for App Store / Google Play review & developer sandbox (only all 9s)
+// Recognized test phone numbers for App Store / Google Play review & developer sandbox
 const TEST_PHONE_NUMBERS = new Set([
   '919999999999',
   '9999999999',
+  '918888888888',
+  '8888888888',
 ]);
 
 const TEST_BYPASS_CODES = new Set(['123456', '1234', '0000', '111111']);
