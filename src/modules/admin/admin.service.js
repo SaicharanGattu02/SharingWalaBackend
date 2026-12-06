@@ -7,6 +7,7 @@ import { getIO } from '../../config/socket.js';
 import { sendMsg91Otp, verifyMsg91Otp, resendMsg91Otp } from '../../config/msg91.js';
 import { registerUserFcmToken } from '../../config/firebase.js';
 import * as strangerService from '../stranger/stranger.service.js';
+import * as sosService from '../sos/sos.service.js';
 import { createNotification } from '../notification/notification.service.js';
 import { toAbsoluteUrl } from '../../utils/urlHelper.js';
 import {
@@ -2794,7 +2795,7 @@ export const getAdminParkingBookings = async (query = {}, req = null) => {
 
 export const getAdminNotifications = async () => {
   return await withDbTimeout(async () => {
-    const [pendingDrivers, pendingParking] = await Promise.all([
+    const [pendingDrivers, pendingParking, sosData] = await Promise.all([
       prisma.driverProfile.findMany({
         where: {
           verificationStatus: 'PENDING',
@@ -2814,9 +2815,23 @@ export const getAdminNotifications = async () => {
           user: { select: { id: true, displayName: true, phone: true } },
         },
       }),
+      sosService.getSosIncidents({ limit: 20 }).catch(() => ({ incidents: [] })),
     ]);
 
+    const activeSos = (sosData?.incidents || []).filter(
+      (i) => i.status === 'ACTIVE' || i.status === 'INVESTIGATING'
+    );
+
     const items = [
+      ...activeSos.map((s) => ({
+        id: `sos_${s.id}`,
+        entityId: s.id,
+        type: 'SOS_EMERGENCY',
+        title: `🚨 SOS Alert (${s.status})`,
+        subtitle: `${s.userName || 'User'} (${s.userPhone || ''}) • ${s.address || 'Location shared'}`,
+        route: '/sos',
+        createdAt: s.createdAt || new Date().toISOString(),
+      })),
       ...pendingDrivers.map((d) => ({
         id: `driver_kyc_${d.id}`,
         entityId: d.id,
