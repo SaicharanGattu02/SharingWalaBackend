@@ -483,3 +483,8 @@ export const getParkingBookings = asyncHandler(async (req, res) => {
   res.status(200).json(new ApiResponse(200, data, 'Parking bookings retrieved'));
 });
 
+export const getNotifications = asyncHandler(async (req, res) => {
+  const data = await adminService.getAdminNotifications();
+  res.status(200).json(new ApiResponse(200, data, 'Admin notifications retrieved'));
+});
+

@@ -315,6 +315,15 @@ export const applyAsDriver = async (
     } catch (_) {}
   }
 
+  try {
+    getIO().emit('admin:kyc_submitted', {
+      type: 'DRIVER_KYC',
+      driverId: profile.id,
+      userId,
+      createdAt: new Date().toISOString(),
+    });
+  } catch (_) {}
+
   return {
     driverId: profile.id,
     verificationStatus: profile.verificationStatus,

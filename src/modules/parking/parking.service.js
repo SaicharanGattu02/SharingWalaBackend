@@ -3,6 +3,7 @@ import path from 'path';
 import { prisma } from '../../config/db.js';
 import { ApiError } from '../../utils/apiError.js';
 import { createNotification } from '../notification/notification.service.js';
+import { getIO } from '../../config/socket.js';
 import { toAbsoluteUrl } from '../../utils/urlHelper.js';
 import { normalizePhone, sendMsg91Otp, verifyMsg91Otp } from '../../config/msg91.js';
 
@@ -341,6 +342,15 @@ export const submitParkingKyc = async (userId, payload) => {
       data: { avatarUrl: selfieUrl },
     });
   }
+
+  try {
+    getIO().emit('admin:kyc_submitted', {
+      type: 'PARKING_KYC',
+      kycId: saved.id,
+      userId,
+      createdAt: new Date().toISOString(),
+    });
+  } catch (_) {}
 
   return {
     ...formatParkingKyc(user, saved, user.driverProfile),

@@ -2788,4 +2788,60 @@ export const getAdminParkingBookings = async (query = {}, req = null) => {
   });
 };
 
+// ==============================================================================
+// 15. ADMIN NOTIFICATIONS (Pending Driver & Parking KYC Alerts)
+// ==============================================================================
+
+export const getAdminNotifications = async () => {
+  return await withDbTimeout(async () => {
+    const [pendingDrivers, pendingParking] = await Promise.all([
+      prisma.driverProfile.findMany({
+        where: {
+          verificationStatus: 'PENDING',
+          NOT: { licenseNumber: { startsWith: 'DL_' } },
+        },
+        orderBy: { updatedAt: 'desc' },
+        take: 25,
+        include: {
+          user: { select: { id: true, displayName: true, phone: true } },
+        },
+      }),
+      prisma.parkingKyc.findMany({
+        where: { status: 'PENDING' },
+        orderBy: { updatedAt: 'desc' },
+        take: 25,
+        include: {
+          user: { select: { id: true, displayName: true, phone: true } },
+        },
+      }),
+    ]);
+
+    const items = [
+      ...pendingDrivers.map((d) => ({
+        id: `driver_kyc_${d.id}`,
+        entityId: d.id,
+        type: 'DRIVER_KYC',
+        title: 'Driver / Rider KYC Pending',
+        subtitle: `${d.user?.displayName || 'User'} (${d.user?.phone || ''}) submitted Driving License`,
+        route: '/drivers',
+        createdAt: (d.updatedAt || d.createdAt)?.toISOString() || new Date().toISOString(),
+      })),
+      ...pendingParking.map((p) => ({
+        id: `parking_kyc_${p.id}`,
+        entityId: p.id,
+        type: 'PARKING_KYC',
+        title: 'Parking KYC Pending',
+        subtitle: `${p.user?.displayName || 'User'} (${p.phone || p.user?.phone || ''}) submitted Parking KYC`,
+        route: '/parking-kyc',
+        createdAt: (p.updatedAt || p.createdAt)?.toISOString() || new Date().toISOString(),
+      })),
+    ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+    return {
+      unreadCount: items.length,
+      items: items.slice(0, 30),
+    };
+  });
+};
+
 

@@ -476,5 +476,8 @@ router.get('/parking/slots', adminController.getParkingSlots);
 router.patch('/parking/slots/:id/availability', adminController.toggleParkingSlot);
 router.get('/parking/bookings', adminController.getParkingBookings);
 
+// Admin Notifications (Pending KYC Alerts)
+router.get('/notifications', adminController.getNotifications);
+
 export default router;
 
