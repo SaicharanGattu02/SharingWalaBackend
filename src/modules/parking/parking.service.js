@@ -344,10 +344,12 @@ export const submitParkingKyc = async (userId, payload) => {
   }
 
   try {
-    getIO().emit('admin:kyc_submitted', {
+    getIO().to('admin').emit('admin:kyc_submitted', {
       type: 'PARKING_KYC',
       kycId: saved.id,
       userId,
+      userName: user.displayName || 'User',
+      phone: user.phone || '',
       createdAt: new Date().toISOString(),
     });
   } catch (_) {}

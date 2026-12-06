@@ -316,7 +316,7 @@ export const applyAsDriver = async (
   }
 
   try {
-    getIO().emit('admin:kyc_submitted', {
+    getIO().to('admin').emit('admin:kyc_submitted', {
       type: 'DRIVER_KYC',
       driverId: profile.id,
       userId,
