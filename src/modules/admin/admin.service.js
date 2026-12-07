@@ -2642,10 +2642,15 @@ export const getAdminParkingSlots = async (query = {}, req = null) => {
         id: slot.id,
         title: slot.title,
         address: slot.address,
+        description: slot.description || '',
         latitude: Number(slot.latitude),
         longitude: Number(slot.longitude),
         vehicleTypes,
         pricePerHour: Number(slot.pricePerHour),
+        allowWeekly: Boolean(slot.allowWeekly),
+        weeklyDiscountPercent: Number(slot.weeklyDiscountPercent ?? 15),
+        allowMonthly: Boolean(slot.allowMonthly),
+        monthlyDiscountPercent: Number(slot.monthlyDiscountPercent ?? 25),
         isAvailable: slot.isAvailable,
         occupiedNow,
         activeBookingCount: activeBookings.length,
@@ -2693,6 +2698,128 @@ export const toggleAdminParkingSlot = async (adminId, slotId, isAvailable, ipAdd
       id: slotId,
       isAvailable: nextAvailable,
       message: nextAvailable ? 'Parking space enabled' : 'Parking space paused',
+    };
+  });
+};
+
+export const updateAdminParkingSlot = async (adminId, slotId, payload = {}, ipAddress) => {
+  return await withDbTimeout(async () => {
+    const existing = await prisma.parkingSlot.findUnique({ where: { id: slotId } });
+    if (!existing) throw new ApiError(404, 'Parking space not found');
+
+    const data = {};
+    if (payload.title !== undefined) data.title = String(payload.title).trim();
+    if (payload.address !== undefined) data.address = String(payload.address).trim();
+    if (payload.description !== undefined) data.description = String(payload.description).trim();
+    if (Array.isArray(payload.vehicleTypes) && payload.vehicleTypes.length > 0) {
+      data.vehicleTypes = payload.vehicleTypes.map((v) => String(v).toLowerCase());
+    }
+    if (payload.pricePerHour !== undefined) data.pricePerHour = Number(payload.pricePerHour);
+    if (payload.allowWeekly !== undefined) data.allowWeekly = Boolean(payload.allowWeekly);
+    if (payload.weeklyDiscountPercent !== undefined) {
+      data.weeklyDiscountPercent = Number(payload.weeklyDiscountPercent);
+    }
+    if (payload.allowMonthly !== undefined) data.allowMonthly = Boolean(payload.allowMonthly);
+    if (payload.monthlyDiscountPercent !== undefined) {
+      data.monthlyDiscountPercent = Number(payload.monthlyDiscountPercent);
+    }
+    if (payload.isAvailable !== undefined) data.isAvailable = Boolean(payload.isAvailable);
+
+    if (Object.keys(data).length === 0) {
+      throw new ApiError(400, 'No fields provided to update');
+    }
+
+    const updated = await prisma.parkingSlot.update({
+      where: { id: slotId },
+      data,
+    });
+
+    await logAdminActivity({
+      adminId,
+      action: 'PARKING_SLOT_UPDATED',
+      entityType: 'PARKING_SLOT',
+      entityId: slotId,
+      oldValues: {
+        title: existing.title,
+        pricePerHour: Number(existing.pricePerHour),
+        isAvailable: existing.isAvailable,
+      },
+      newValues: data,
+      ipAddress,
+    });
+
+    return {
+      id: updated.id,
+      message: 'Parking space updated successfully',
+    };
+  });
+};
+
+export const deleteAdminParkingSlot = async (adminId, slotId, ipAddress) => {
+  return await withDbTimeout(async () => {
+    const existing = await prisma.parkingSlot.findUnique({ where: { id: slotId } });
+    if (!existing) throw new ApiError(404, 'Parking space not found');
+
+    await prisma.parkingSlot.delete({ where: { id: slotId } });
+
+    await logAdminActivity({
+      adminId,
+      action: 'PARKING_SLOT_DELETED',
+      entityType: 'PARKING_SLOT',
+      entityId: slotId,
+      oldValues: { title: existing.title, address: existing.address },
+      ipAddress,
+    });
+
+    return { id: slotId, message: 'Parking space deleted' };
+  });
+};
+
+export const updateAdminParkingBookingStatus = async (adminId, bookingId, payload = {}, ipAddress) => {
+  return await withDbTimeout(async () => {
+    const existing = await prisma.parkingBooking.findUnique({ where: { id: bookingId } });
+    if (!existing) throw new ApiError(404, 'Parking booking not found');
+
+    const nextStatus = String(payload.status || '').toUpperCase();
+    const reason = payload.reason ? String(payload.reason).trim() : null;
+    const now = new Date();
+    const data = { status: nextStatus };
+
+    if (nextStatus === 'CONFIRMED') {
+      data.acceptedAt = existing.acceptedAt || now;
+      data.rejectedAt = null;
+      data.rejectedReason = null;
+    } else if (nextStatus === 'REJECTED') {
+      data.rejectedAt = now;
+      data.rejectedReason = reason || 'Rejected by admin';
+    } else if (nextStatus === 'CANCELLED') {
+      data.rejectedReason = reason || 'Cancelled by admin';
+    } else if (nextStatus === 'COMPLETED') {
+      if (!existing.vacatedAt && existing.status === 'CONFIRMED') {
+        data.vacatedAt = now;
+        data.vacatedBy = 'ADMIN';
+      }
+    }
+
+    await prisma.parkingBooking.update({
+      where: { id: bookingId },
+      data,
+    });
+
+    await logAdminActivity({
+      adminId,
+      action: 'PARKING_BOOKING_STATUS_UPDATED',
+      entityType: 'PARKING_BOOKING',
+      entityId: bookingId,
+      oldValues: { status: existing.status },
+      newValues: { status: nextStatus, reason },
+      ipAddress,
+    });
+
+    return {
+      id: bookingId,
+      status: nextStatus,
+      message: `Booking marked as ${nextStatus.toLowerCase()}`,
     };
   });
 };

@@ -410,3 +410,36 @@ export const getAuditLogsQuerySchema = {
   }),
 };
 
+// ==============================================================================
+// 11. PARKING SPACES & BOOKINGS ADMIN VALIDATION
+// ==============================================================================
+
+export const updateParkingSlotSchema = {
+  params: z.object({
+    id: z.string().min(1, 'Parking space ID is required'),
+  }),
+  body: z.object({
+    title: z.string().trim().min(1).max(150).optional(),
+    address: z.string().trim().min(3).max(500).optional(),
+    description: z.string().trim().max(1000).optional(),
+    vehicleTypes: z.array(z.enum(['bike', 'car', 'other'])).min(1).optional(),
+    pricePerHour: z.coerce.number().positive('Price per hour must be positive').optional(),
+    allowWeekly: z.boolean().optional(),
+    weeklyDiscountPercent: z.coerce.number().min(0).max(90).optional(),
+    allowMonthly: z.boolean().optional(),
+    monthlyDiscountPercent: z.coerce.number().min(0).max(90).optional(),
+    isAvailable: z.boolean().optional(),
+  }),
+};
+
+export const updateParkingBookingStatusSchema = {
+  params: z.object({
+    id: z.string().min(1, 'Booking ID is required'),
+  }),
+  body: z.object({
+    status: z.enum(['CONFIRMED', 'COMPLETED', 'CANCELLED', 'REJECTED']),
+    reason: z.string().trim().max(500).optional(),
+  }),
+};
+
+

@@ -47,6 +47,8 @@ async function main() {
     { name: 'pricing.manage', description: 'Manage non-commercial fuel cost sharing pricing rules' },
     { name: 'banners.manage', description: 'Publish and manage promotional banners' },
     { name: 'staff.manage', description: 'Manage administrative staff accounts and roles' },
+    { name: 'rewards.view', description: 'Monitor driver streaks, scratch cards, wallets and payouts' },
+    { name: 'rewards.manage', description: 'Process Wala Wallet payouts and adjust coin balances' },
   ];
 
   for (const perm of permissionsList) {

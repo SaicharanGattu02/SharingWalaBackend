@@ -37,7 +37,11 @@ import {
   createStaffSchema,
   updateStaffSchema,
   getAuditLogsQuerySchema,
+  updateParkingSlotSchema,
+  updateParkingBookingStatusSchema,
 } from './admin.validation.js';
+
+import rewardsAdminRoutes from '../rewards/rewards.admin.routes.js';
 
 const router = Router();
 
@@ -473,11 +477,23 @@ router.delete('/bikers/trips/:id', adminController.deleteBikerTrip);
 
 router.get('/parking/stats', adminController.getParkingStats);
 router.get('/parking/slots', adminController.getParkingSlots);
+router.patch('/parking/slots/:id', validate(updateParkingSlotSchema), adminController.updateParkingSlot);
 router.patch('/parking/slots/:id/availability', adminController.toggleParkingSlot);
+router.delete('/parking/slots/:id', adminController.deleteParkingSlot);
 router.get('/parking/bookings', adminController.getParkingBookings);
+router.patch(
+  '/parking/bookings/:id/status',
+  validate(updateParkingBookingStatusSchema),
+  adminController.updateParkingBookingStatus
+);
 
 // Admin Notifications (Pending KYC Alerts)
 router.get('/notifications', adminController.getNotifications);
+
+// ==============================================================================
+// 16. DRIVER REWARDS (Streaks, Scratch Cards, Wala Wallet payouts)
+// ==============================================================================
+router.use('/rewards', rewardsAdminRoutes);
 
 export default router;
 

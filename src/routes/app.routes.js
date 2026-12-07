@@ -5,6 +5,7 @@ import userPersonaRoutes from '../modules/user/user.routes.js';
 import riderPersonaRoutes from '../modules/rider/rider.routes.js';
 import strangerPersonaRoutes from '../modules/stranger/stranger.routes.js';
 import bikersRoutes from '../modules/bikers/bikers.routes.js';
+import rewardsRoutes from '../modules/rewards/rewards.routes.js';
 
 const router = Router();
 
@@ -43,6 +44,7 @@ router.use('/user', userPersonaRoutes);
 // ------------------------------------------------------------------------------
 // 🚗 2. RIDER SIDE (Host / Driver / Vehicle Owner)
 // ------------------------------------------------------------------------------
+router.use('/rider/rewards', rewardsRoutes);
 router.use('/rider', riderPersonaRoutes);
 
 export default router;

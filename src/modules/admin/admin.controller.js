@@ -483,6 +483,38 @@ export const getParkingBookings = asyncHandler(async (req, res) => {
   res.status(200).json(new ApiResponse(200, data, 'Parking bookings retrieved'));
 });
 
+export const updateParkingSlot = asyncHandler(async (req, res) => {
+  const ipAddress = req.ip || req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+  const result = await adminService.updateAdminParkingSlot(
+    req.admin.id,
+    req.params.id,
+    req.body,
+    ipAddress
+  );
+  res.status(200).json(new ApiResponse(200, result, result.message));
+});
+
+export const deleteParkingSlot = asyncHandler(async (req, res) => {
+  const ipAddress = req.ip || req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+  const result = await adminService.deleteAdminParkingSlot(
+    req.admin.id,
+    req.params.id,
+    ipAddress
+  );
+  res.status(200).json(new ApiResponse(200, result, result.message));
+});
+
+export const updateParkingBookingStatus = asyncHandler(async (req, res) => {
+  const ipAddress = req.ip || req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+  const result = await adminService.updateAdminParkingBookingStatus(
+    req.admin.id,
+    req.params.id,
+    req.body,
+    ipAddress
+  );
+  res.status(200).json(new ApiResponse(200, result, result.message));
+});
+
 export const getNotifications = asyncHandler(async (req, res) => {
   const data = await adminService.getAdminNotifications();
   res.status(200).json(new ApiResponse(200, data, 'Admin notifications retrieved'));

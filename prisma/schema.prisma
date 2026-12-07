@@ -184,6 +184,7 @@ enum NotificationType {
   CHAT_MESSAGE
   PARKING_REMINDER
   PARKING_UPDATE
+  WALLET_UPDATE
 }
 
 enum JourneyTransportMode {
@@ -348,6 +349,9 @@ model User {
   walaAiSessions       WalaAiSession[]
   walaAiMessages       WalaAiMessage[]
   recentPlaceSearches  RecentPlaceSearch[]
+  driverStreak         DriverStreak?
+  scratchCards         ScratchCard[]
+  walletTransactions   WalletTransaction[]
 
   @@index([status, deletedAt])
   @@index([createdAt])
@@ -1475,3 +1479,80 @@ model RecentPlaceSearch {
 }
 
 
+
+// ==============================================================================
+// Driver Rewards: 5-Day "Up & Down" Streak, Scratch Cards, Wala Wallet
+// 1,000 Wala Coins = Rs.100 (10 coins = Rs.1)
+// ==============================================================================
+
+enum PayoutStatus {
+  PENDING
+  PAID
+  FAILED
+}
+
+enum WalletTxType {
+  STREAK_REWARD
+  REDEMPTION
+  REDEMPTION_REFUND // coins returned when a payout FAILED
+  ADMIN_ADJUSTMENT  // manual +/- correction by an admin
+}
+
+model DriverStreak {
+  userId             String    @id @map("user_id")
+  currentStreak      Int       @default(0) @map("current_streak")
+  todayUpCompleted   Boolean   @default(false) @map("today_up_completed")
+  todayDownCompleted Boolean   @default(false) @map("today_down_completed")
+  upOriginLat        Decimal?  @map("up_origin_lat") @db.Decimal(10, 7)
+  upOriginLng        Decimal?  @map("up_origin_lng") @db.Decimal(10, 7)
+  upDestLat          Decimal?  @map("up_dest_lat") @db.Decimal(10, 7)
+  upDestLng          Decimal?  @map("up_dest_lng") @db.Decimal(10, 7)
+  upRideId           String?   @map("up_ride_id")
+  downRideId         String?   @map("down_ride_id")
+  lastUpdatedDate    String?   @map("last_updated_date") @db.VarChar(10) // YYYY-MM-DD (IST)
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  user               User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("driver_streaks")
+}
+
+model ScratchCard {
+  id          String    @id @default(cuid())
+  userId      String    @map("user_id")
+  coinAmount  Int       @map("coin_amount")
+  isScratched Boolean   @default(false) @map("is_scratched")
+  sourceRideId String?  @map("source_ride_id")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  scratchedAt DateTime? @map("scratched_at")
+
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isScratched])
+  @@index([userId, createdAt])
+  @@map("scratch_cards")
+}
+
+model WalletTransaction {
+  id              String       @id @default(cuid())
+  userId          String       @map("user_id")
+  coinsDelta      Int          @map("coins_delta")
+  rupeeEquivalent Decimal      @map("rupee_equivalent") @db.Decimal(10, 2)
+  type            WalletTxType
+  description     String       @db.VarChar(255)
+  scratchCardId   String?      @unique @map("scratch_card_id") // one credit per card
+  payoutUpiId     String?      @map("payout_upi_id") @db.VarChar(100) // REDEMPTION only
+  payoutStatus    PayoutStatus? @map("payout_status")             // REDEMPTION only
+  payoutReference String?      @map("payout_reference") @db.VarChar(100) // UTR / bank ref when PAID
+  payoutProcessedAt DateTime?  @map("payout_processed_at")
+  processedByAdminId String?   @map("processed_by_admin_id")
+  adminNote       String?      @map("admin_note") @db.VarChar(500)
+  refundOfTxId    String?      @unique @map("refund_of_tx_id") // one refund per failed payout
+  timestamp       DateTime     @default(now())
+
+  user            User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, timestamp])
+  @@index([type, payoutStatus, timestamp])
+  @@map("wallet_transactions")
+}

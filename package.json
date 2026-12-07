@@ -13,6 +13,7 @@
     "prisma:push": "prisma db push",
     "prisma:studio": "prisma studio",
     "prisma:seed": "node src/database/seed.js",
+    "prisma:seed-permissions": "node src/database/ensurePermissions.js",
     "prisma:sql-dump": "prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script",
     "test": "node --test tests/unit/contract.test.mjs",
     "test:integration": "node --test --test-concurrency=1 tests/integration/rides.security.test.mjs"

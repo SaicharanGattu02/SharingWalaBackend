@@ -6,6 +6,7 @@ import { formatRideForFlutter } from '../user/user.service.js';
 import { createNotification } from '../notification/notification.service.js';
 import { getIO } from '../../config/socket.js';
 import { getLiveTripState } from './trip.socket.js';
+import { processTripCompletion } from '../rewards/rewards.service.js';
 import {
   decodePolyline,
   encodePolyline,
@@ -2032,6 +2033,19 @@ export const completeTrip = async (userId, rideId, options = {}) => {
     }
   }
 
+  // Driver 5-day streak: count this ride as today's Up or Down leg. A failure
+  // here must never fail the trip completion itself.
+  let streakReward = null;
+  try {
+    streakReward = await processTripCompletion(userId, completedRide);
+    if (streakReward?.scratchCard) {
+      const io = getIO();
+      if (io) io.to(`user:${userId}`).emit('reward:scratch_card', streakReward.scratchCard);
+    }
+  } catch (e) {
+    console.warn('Streak update failed for ride', completedRide.id, e.message);
+  }
+
   return {
     id: completedRide.id,
     rideId: completedRide.id,
@@ -2041,6 +2055,7 @@ export const completeTrip = async (userId, rideId, options = {}) => {
     rawStatus: 'COMPLETED',
     isCompleted: true,
     completedAt: new Date().toISOString(),
+    streakReward,
     message: 'Trip completed successfully! Thank you for sharing your ride.',
   };
 };
