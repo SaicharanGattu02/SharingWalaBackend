@@ -234,7 +234,7 @@ export const getWallet = async (userId, type = 'all') =>
       txWhere.coinsDelta = { lt: 0 };
     }
 
-    const [coins, cards, transactions] = await Promise.all([
+    const [coins, cards, transactions, earnedAgg, redeemedAgg] = await Promise.all([
       getBalance(prisma, userId),
       prisma.scratchCard.findMany({
         where: { userId },
@@ -246,9 +246,22 @@ export const getWallet = async (userId, type = 'all') =>
         orderBy: { timestamp: 'desc' },
         take: 100,
       }),
+      prisma.walletTransaction.aggregate({
+        where: { userId, coinsDelta: { gt: 0 } },
+        _sum: { coinsDelta: true },
+      }),
+      prisma.walletTransaction.aggregate({
+        where: { userId, type: 'REDEMPTION' },
+        _sum: { coinsDelta: true },
+      }),
     ]);
     return {
       balance: formatBalance(coins),
+      stats: {
+        earnedCoins: earnedAgg._sum.coinsDelta || 0,
+        redeemedCoins: Math.abs(redeemedAgg._sum.coinsDelta || 0),
+        cardsWon: cards.length,
+      },
       scratchCards: cards.map(formatCard),
       transactions: transactions.map(formatTx),
     };
