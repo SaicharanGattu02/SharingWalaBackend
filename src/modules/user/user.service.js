@@ -753,11 +753,13 @@ export const searchUserRides = async (query = {}, currentUserId = null) => {
 
   if (keyword) {
     const kwClean = cleanLoc(keyword) || keyword;
+    const kwNoAt = kwClean.replace(/^@+/, '').trim() || kwClean;
     andConditions.push({
       OR: [
         ...buildLocationOrConditions(keyword, ['start', 'end', 'stops']),
         { notes: { contains: kwClean } },
-        { driver: { user: { displayName: { contains: kwClean } } } },
+        { driver: { user: { displayName: { contains: kwNoAt } } } },
+        { driver: { user: { username: { contains: kwNoAt } } } },
         { vehicle: { make: { contains: kwClean } } },
         { vehicle: { model: { contains: kwClean } } },
         { vehicle: { registrationNumber: { contains: kwClean } } },
@@ -776,7 +778,7 @@ export const searchUserRides = async (query = {}, currentUserId = null) => {
     driver: {
       select: {
         id: true, userId: true, averageRating: true, totalRidesOffered: true, verificationStatus: true,
-        user: { select: { id: true, displayName: true, avatarUrl: true } },
+        user: { select: { id: true, displayName: true, username: true, avatarUrl: true } },
       },
     },
     vehicle: { select: { vehicleType: true, make: true, model: true, registrationNumber: true, color: true } },
