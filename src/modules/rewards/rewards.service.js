@@ -8,9 +8,9 @@ import { haversineDistanceKm } from '../../utils/polyline.js';
  *
  * A streak day counts only when the driver completes, on the same IST
  * calendar day, an Up leg (A -> B) and a Down leg (B -> back near A), each
- * with at least one passenger whose booking was completed. Day 5 unlocks one
- * scratch card whose coin amount is decided here, on the server, when the
- * card is created.
+ * with at least one passenger whose booking was completed. Each completed day
+ * unlocks one scratch card whose coin amount is decided here, on the server,
+ * when the card is created. Completing Day 5 resets the 5-day streak cycle.
  */
 
 export const STREAK_TARGET = 5;
@@ -156,11 +156,11 @@ export const processTripCompletion = async (userId, ride) => {
       if (returnsHome) {
         leg = 'DOWN';
         s = { ...s, todayDownCompleted: true, downRideId: ride.id, currentStreak: s.currentStreak + 1 };
+        const card = await tx.scratchCard.create({
+          data: { userId, coinAmount: generateCoinAmount(), sourceRideId: ride.id },
+        });
+        scratchCard = formatCard(card);
         if (s.currentStreak >= STREAK_TARGET) {
-          const card = await tx.scratchCard.create({
-            data: { userId, coinAmount: generateCoinAmount(), sourceRideId: ride.id },
-          });
-          scratchCard = formatCard(card);
           s = { ...s, currentStreak: 0 };
         }
       } else {
@@ -224,8 +224,16 @@ export const formatBalance = (coins) => ({
   milestoneProgress: (coins % REDEMPTION_MILESTONE) / REDEMPTION_MILESTONE,
 });
 
-export const getWallet = async (userId) =>
+export const getWallet = async (userId, type = 'all') =>
   withDbTimeout(async () => {
+    const normalizedType = String(type || 'all').trim().toLowerCase();
+    const txWhere = { userId };
+    if (normalizedType === 'earned') {
+      txWhere.coinsDelta = { gt: 0 };
+    } else if (normalizedType === 'redeemed' || normalizedType === 'spent') {
+      txWhere.coinsDelta = { lt: 0 };
+    }
+
     const [coins, cards, transactions] = await Promise.all([
       getBalance(prisma, userId),
       prisma.scratchCard.findMany({
@@ -233,7 +241,11 @@ export const getWallet = async (userId) =>
         orderBy: [{ isScratched: 'asc' }, { createdAt: 'desc' }],
         take: 100,
       }),
-      prisma.walletTransaction.findMany({ where: { userId }, orderBy: { timestamp: 'desc' }, take: 100 }),
+      prisma.walletTransaction.findMany({
+        where: txWhere,
+        orderBy: { timestamp: 'desc' },
+        take: 100,
+      }),
     ]);
     return {
       balance: formatBalance(coins),

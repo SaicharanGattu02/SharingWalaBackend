@@ -8,7 +8,7 @@ export const getStreak = asyncHandler(async (req, res) => {
 });
 
 export const getWallet = asyncHandler(async (req, res) => {
-  const data = await rewardsService.getWallet(req.user.id);
+  const data = await rewardsService.getWallet(req.user.id, req.query?.type);
   res.status(200).json(new ApiResponse(200, data, 'Wallet retrieved'));
 });
 
