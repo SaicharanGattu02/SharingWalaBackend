@@ -1488,11 +1488,6 @@ export const requestSeatOnRide = async (
           message: `${passengerName} requested a seat (${pickupLocationName} → ${dropoffLocationName})`,
         };
         io.to(`user:${hostUserId}`).emit('ride:seat_requested', eventPayload);
-        io.to(`user:${hostUserId}`).emit('notification', {
-          title: 'New Seat Request 🚗',
-          body: `${passengerName} requested ${seats} seat(s) (${pickupLocationName} → ${dropoffLocationName})`,
-          data: eventPayload,
-        });
       } catch (ioErr) {
         console.warn('⚠️ Socket emission failed:', ioErr.message);
       }

@@ -1443,11 +1443,6 @@ export const joinStrangerTrip = async (userId, tripId, body = {}) => {
         message: `${user?.displayName || 'A commuter'} requested a seat on your ride`,
       };
       io.to(`user:${trip.hostId}`).emit('ride:seat_requested', eventPayload);
-      io.to(`user:${trip.hostId}`).emit('notification', {
-        title: 'New Seat Request 🚗',
-        body: `${user?.displayName || 'A commuter'} requested ${seatsRequested} seat(s) on your trip to ${trip.destination}`,
-        data: eventPayload,
-      });
     } catch (_) { }
   }
 
@@ -2144,8 +2139,20 @@ export const getUpcomingPlans = async (query = {}, currentUserId = null, current
 
   // Format published stranger trips as plans so they appear in /plans/upcoming
   const tripPlans = strangerTrips
-    .filter((t) => t.status !== 'CANCELLED' && (query.includeExpired === 'true' || query.includeExpired === true || !isDateTimePast(t.date, t.time)))
+    .filter((t) => {
+      const upperStatus = (t.status || '').toUpperCase();
+      if (upperStatus === 'CANCELLED') return false;
+      if (upperStatus === 'IN_PROGRESS') return true;
+      return (
+        query.includeExpired === 'true' ||
+        query.includeExpired === true ||
+        !isDateTimePast(t.date, t.time)
+      );
+    })
     .map((t) => {
+      const upperStatus = (t.status || '').toUpperCase();
+      const isInProgress = upperStatus === 'IN_PROGRESS' || upperStatus === 'STARTED';
+      const isCompleted = upperStatus === 'COMPLETED' || upperStatus === 'FINISHED';
       const total = Number(t.totalSeats || 1);
       const avail = t.availableSeats !== undefined ? Number(t.availableSeats) : total;
       const booked = Math.max(0, total - avail);
@@ -2167,6 +2174,12 @@ export const getUpcomingPlans = async (query = {}, currentUserId = null, current
         time: t.time || '07:00 AM',
       });
 
+      const resolvedStatus = isInProgress
+        ? 'IN_PROGRESS'
+        : isCompleted
+          ? 'COMPLETED'
+          : (expiryInfo.isExpired ? 'EXPIRED' : (t.status || 'PUBLISHED'));
+
       return {
         id: t.id,
         planId: t.id,
@@ -2180,16 +2193,16 @@ export const getUpcomingPlans = async (query = {}, currentUserId = null, current
         departureDateTime: expiryInfo.departureDateTime,
         joinCutoffDateTime: expiryInfo.joinCutoffDateTime,
         minutesUntilCutoff: expiryInfo.minutesUntilCutoff,
-        isExpired: expiryInfo.isExpired,
+        isExpired: isInProgress ? false : expiryInfo.isExpired,
         audience: t.isWomenOnly ? 'Women Only' : 'Everyone',
         isWomenOnly: Boolean(t.isWomenOnly),
         joinedMembers: Math.max(1, booked),
         totalMembers: total,
         availableSeats: avail,
-        canJoin: !expiryInfo.isExpired && avail > 0 && !isConfirmed && !userRequest && !wasRejected,
+        canJoin: !isInProgress && !isCompleted && !expiryInfo.isExpired && avail > 0 && !isConfirmed && !userRequest && !wasRejected,
         isPrivate: false,
         isTrending: false,
-        isUpcoming: true,
+        isUpcoming: !isCompleted,
         hostId: t.hostId,
         hostName: t.hostName,
         hostAvatar: t.hostAvatar,
@@ -2199,7 +2212,10 @@ export const getUpcomingPlans = async (query = {}, currentUserId = null, current
         tags: t.interests || ['Road Trip', 'Travel'],
         mode: t.mode,
         vibe: t.vibe,
-        status: expiryInfo.isExpired ? 'EXPIRED' : t.status,
+        status: resolvedStatus,
+        isInProgress,
+        isStarted: isInProgress,
+        isCompleted,
         passengers,
         passengerRequests,
         isHost,
@@ -2211,13 +2227,13 @@ export const getUpcomingPlans = async (query = {}, currentUserId = null, current
         userRequestStatus: userRequest ? userRequest.status : (isConfirmed ? 'confirmed' : (wasRejected ? 'rejected' : 'none')),
         userRequest: userRequest || null,
         isConnected: isHost || Boolean(userRequest) || isConfirmed,
-        canRequest: !isHost && !userRequest && !isConfirmed && !wasRejected && (avail > 0) && !expiryInfo.isExpired,
+        canRequest: !isInProgress && !isCompleted && !isHost && !userRequest && !isConfirmed && !wasRejected && (avail > 0) && !expiryInfo.isExpired,
       };
     });
 
   const validTripPlans = (query.includeExpired === 'true' || query.includeExpired === true)
     ? tripPlans
-    : tripPlans.filter((t) => !t.isExpired);
+    : tripPlans.filter((t) => !t.isExpired || t.isInProgress);
 
   return [...validTripPlans, ...basePlans];
 };
