@@ -1675,11 +1675,9 @@ export const dropoffPassenger = async (userId, bookingId) => {
  * 7. Start Trip (Rider starts the offered ride)
  */
 export const startTrip = async (userId, rideId, options = {}) => {
-  try {
-    const { startStrangerTrip } = await import('../stranger/stranger.service.js');
-    const res = startStrangerTrip(userId, rideId);
-    if (res) return res;
-  } catch (e) {}
+  const { startStrangerTrip } = await import('../stranger/stranger.service.js');
+  const strangerStartRes = startStrangerTrip(userId, rideId);
+  if (strangerStartRes) return strangerStartRes;
 
   const driver = await getOrCreateDriverProfile(userId);
 
@@ -1710,7 +1708,14 @@ export const startTrip = async (userId, rideId, options = {}) => {
   });
 
   if (!ride) {
-    throw new ApiError(404, 'Ride not found, or you are not its driver.');
+    const existingRide = await prisma.ride.findUnique({
+      where: { id: rideId },
+      select: { id: true, status: true, driverId: true, driver: { select: { userId: true } } },
+    });
+    if (!existingRide) {
+      throw new ApiError(404, 'Ride not found. It may have been deleted.');
+    }
+    throw new ApiError(403, 'You are not the driver of this ride.');
   }
 
   if (ride.status === 'CANCELLED') {
@@ -1930,13 +1935,9 @@ export const startTrip = async (userId, rideId, options = {}) => {
  * 7b. Complete Trip (Rider marks the trip as completed)
  */
 export const completeTrip = async (userId, rideId, options = {}) => {
-  if (rideId && rideId.startsWith('stranger_')) {
-    try {
-      const { completeStrangerTrip } = await import('../stranger/stranger.service.js');
-      const res = completeStrangerTrip(userId, rideId);
-      if (res) return res;
-    } catch (e) {}
-  }
+  const { completeStrangerTrip } = await import('../stranger/stranger.service.js');
+  const strangerCompleteRes = completeStrangerTrip(userId, rideId);
+  if (strangerCompleteRes) return strangerCompleteRes;
 
   const driver = await getOrCreateDriverProfile(userId);
 
@@ -1958,7 +1959,14 @@ export const completeTrip = async (userId, rideId, options = {}) => {
   });
 
   if (!ride) {
-    throw new ApiError(404, 'Ride not found, or you are not its driver.');
+    const existingRide = await prisma.ride.findUnique({
+      where: { id: rideId },
+      select: { id: true, status: true, driverId: true, driver: { select: { userId: true } } },
+    });
+    if (!existingRide) {
+      throw new ApiError(404, 'Ride not found. It may have been deleted.');
+    }
+    throw new ApiError(403, 'You are not the driver of this ride.');
   }
 
   if (ride.status === 'CANCELLED' || ride.status === 'EXPIRED') {
@@ -2080,7 +2088,14 @@ export const updateOfferedRideStatus = async (userId, rideId, rawStatus) => {
 
   const ride = await prisma.ride.findFirst({ where: ownedRideWhere(rideId, userId), select: { id: true, status: true } });
   if (!ride) {
-    throw new ApiError(404, 'Ride not found, or you are not its driver.');
+    const existingRide = await prisma.ride.findUnique({
+      where: { id: rideId },
+      select: { id: true, status: true, driverId: true, driver: { select: { userId: true } } },
+    });
+    if (!existingRide) {
+      throw new ApiError(404, 'Ride not found. It may have been deleted.');
+    }
+    throw new ApiError(403, 'You are not the driver of this ride.');
   }
 
   const target = normalized;
@@ -2122,7 +2137,14 @@ export const updateOfferedRide = async (userId, rideId, data) => {
   });
 
   if (!ride) {
-    throw new ApiError(404, 'Ride not found, or you are not its driver.');
+    const existingRide = await prisma.ride.findUnique({
+      where: { id: rideId },
+      select: { id: true, status: true, driverId: true, driver: { select: { userId: true } } },
+    });
+    if (!existingRide) {
+      throw new ApiError(404, 'Ride not found. It may have been deleted.');
+    }
+    throw new ApiError(403, 'You are not the driver of this ride.');
   }
   const driver = { id: ride.driverId };
 

@@ -979,7 +979,7 @@ export const startStrangerTrip = (userId, tripId) => {
   const trip = findStrangerTrip(tripId);
   if (!trip) return null;
   if (trip.hostId !== userId) {
-    throw new ApiError(404, 'Trip not found, or you are not its host.');
+    throw new ApiError(403, 'You are not the host of this trip.');
   }
   trip.status = 'IN_PROGRESS';
   saveStore();
@@ -1054,7 +1054,7 @@ export const completeStrangerTrip = (userId, tripId) => {
   const trip = findStrangerTrip(tripId);
   if (!trip) return null;
   if (trip.hostId !== userId) {
-    throw new ApiError(404, 'Trip not found, or you are not its host.');
+    throw new ApiError(403, 'You are not the host of this trip.');
   }
   trip.status = 'COMPLETED';
   saveStore();
