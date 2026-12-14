@@ -93,9 +93,8 @@ const formatStreak = (s) => ({
 export const formatCard = (c) => ({
   cardId: c.id,
   isScratched: c.isScratched,
-  // Never reveal the amount of an unscratched card to the client.
-  coinAmount: c.isScratched ? c.coinAmount : null,
-  rupeeEquivalent: c.isScratched ? coinsToRupees(c.coinAmount) : null,
+  coinAmount: c.coinAmount,
+  rupeeEquivalent: coinsToRupees(c.coinAmount),
   createdAt: c.createdAt,
   scratchedAt: c.scratchedAt,
 });
@@ -326,16 +325,21 @@ export const scratchCard = async (userId, cardId) =>
           data: { isScratched: true, scratchedAt: new Date() },
         });
         if (moved.count === 1) {
-          await tx.walletTransaction.create({
-            data: {
-              userId,
-              coinsDelta: card.coinAmount,
-              rupeeEquivalent: coinsToRupees(card.coinAmount),
-              type: 'STREAK_REWARD',
-              description: '5-Day Streak Scratch Card',
-              scratchCardId: card.id,
-            },
+          const existingTx = await tx.walletTransaction.findUnique({
+            where: { scratchCardId: card.id },
           });
+          if (!existingTx) {
+            await tx.walletTransaction.create({
+              data: {
+                userId,
+                coinsDelta: card.coinAmount,
+                rupeeEquivalent: coinsToRupees(card.coinAmount),
+                type: 'STREAK_REWARD',
+                description: '5-Day Streak Scratch Card',
+                scratchCardId: card.id,
+              },
+            });
+          }
         }
       }
 
