@@ -16,3 +16,34 @@ export const redeemSchema = {
       .regex(/^[a-zA-Z0-9._-]{2,256}@[a-zA-Z]{2,64}$/, 'Enter a valid UPI ID (e.g. name@okbank)'),
   }),
 };
+
+const upiIdField = z
+  .string()
+  .trim()
+  .max(100)
+  .regex(/^[a-zA-Z0-9._-]{2,256}@[a-zA-Z]{2,64}$/, 'Enter a valid UPI ID (e.g. name@okbank)');
+
+export const createUpiSchema = {
+  body: z.object({
+    upiId: upiIdField,
+    label: z.string().trim().max(60).optional(),
+    isDefault: z.boolean().optional(),
+  }),
+};
+
+export const updateUpiSchema = {
+  params: z.object({
+    id: z.string().min(1).max(64),
+  }),
+  body: z.object({
+    upiId: upiIdField.optional(),
+    label: z.string().trim().max(60).optional(),
+    isDefault: z.boolean().optional(),
+  }),
+};
+
+export const deleteUpiSchema = {
+  params: z.object({
+    id: z.string().min(1).max(64),
+  }),
+};

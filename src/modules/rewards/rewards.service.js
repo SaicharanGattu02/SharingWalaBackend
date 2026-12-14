@@ -348,3 +348,123 @@ export const scratchCard = async (userId, cardId) =>
       };
     })
   );
+
+// --------------------------------------------------------------- saved UPIs
+
+const formatUpi = (u) => ({
+  id: u.id,
+  upiId: u.upiId,
+  label: u.label || null,
+  isDefault: Boolean(u.isDefault),
+  createdAt: u.createdAt,
+  updatedAt: u.updatedAt,
+});
+
+export const getSavedUpis = async (userId) =>
+  withDbTimeout(async () => {
+    const items = await prisma.savedUpi.findMany({
+      where: { userId },
+      orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
+    });
+    return { upis: items.map(formatUpi) };
+  });
+
+export const createSavedUpi = async (userId, { upiId, label, isDefault }) =>
+  withDbTimeout(() =>
+    prisma.$transaction(async (tx) => {
+      const normalized = String(upiId || '').trim().toLowerCase();
+      const existingCount = await tx.savedUpi.count({ where: { userId } });
+      const duplicate = await tx.savedUpi.findUnique({
+        where: { userId_upiId: { userId, upiId: normalized } },
+      });
+      if (duplicate) {
+        throw new ApiError(409, 'This UPI ID is already saved.');
+      }
+
+      const makeDefault = Boolean(isDefault) || existingCount === 0;
+      if (makeDefault) {
+        await tx.savedUpi.updateMany({
+          where: { userId, isDefault: true },
+          data: { isDefault: false },
+        });
+      }
+
+      const created = await tx.savedUpi.create({
+        data: {
+          userId,
+          upiId: normalized,
+          label: label ? String(label).trim() : null,
+          isDefault: makeDefault,
+        },
+      });
+      return { upi: formatUpi(created), message: 'UPI ID saved successfully' };
+    })
+  );
+
+export const updateSavedUpi = async (userId, id, { upiId, label, isDefault }) =>
+  withDbTimeout(() =>
+    prisma.$transaction(async (tx) => {
+      const existing = await tx.savedUpi.findFirst({ where: { id, userId } });
+      if (!existing) throw new ApiError(404, 'Saved UPI ID not found.');
+
+      const data = {};
+      if (upiId !== undefined) {
+        const normalized = String(upiId).trim().toLowerCase();
+        if (normalized !== existing.upiId) {
+          const duplicate = await tx.savedUpi.findUnique({
+            where: { userId_upiId: { userId, upiId: normalized } },
+          });
+          if (duplicate) {
+            throw new ApiError(409, 'This UPI ID is already saved.');
+          }
+        }
+        data.upiId = normalized;
+      }
+      if (label !== undefined) {
+        data.label = label ? String(label).trim() : null;
+      }
+      if (isDefault === true) {
+        await tx.savedUpi.updateMany({
+          where: { userId, isDefault: true },
+          data: { isDefault: false },
+        });
+        data.isDefault = true;
+      } else if (isDefault === false) {
+        data.isDefault = false;
+      }
+
+      if (Object.keys(data).length === 0) {
+        throw new ApiError(400, 'No fields provided to update.');
+      }
+
+      const updated = await tx.savedUpi.update({
+        where: { id },
+        data,
+      });
+      return { upi: formatUpi(updated), message: 'UPI ID updated successfully' };
+    })
+  );
+
+export const deleteSavedUpi = async (userId, id) =>
+  withDbTimeout(() =>
+    prisma.$transaction(async (tx) => {
+      const existing = await tx.savedUpi.findFirst({ where: { id, userId } });
+      if (!existing) throw new ApiError(404, 'Saved UPI ID not found.');
+
+      await tx.savedUpi.delete({ where: { id } });
+
+      if (existing.isDefault) {
+        const next = await tx.savedUpi.findFirst({
+          where: { userId },
+          orderBy: { createdAt: 'desc' },
+        });
+        if (next) {
+          await tx.savedUpi.update({
+            where: { id: next.id },
+            data: { isDefault: true },
+          });
+        }
+      }
+      return { id, message: 'UPI ID removed' };
+    })
+  );

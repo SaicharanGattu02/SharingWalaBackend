@@ -21,3 +21,23 @@ export const redeem = asyncHandler(async (req, res) => {
   const data = await rewardsService.redeemCoins(req.user.id, req.body);
   res.status(201).json(new ApiResponse(201, data, data.message));
 });
+
+export const getSavedUpis = asyncHandler(async (req, res) => {
+  const data = await rewardsService.getSavedUpis(req.user.id);
+  res.status(200).json(new ApiResponse(200, data, 'Saved UPI IDs retrieved'));
+});
+
+export const createSavedUpi = asyncHandler(async (req, res) => {
+  const data = await rewardsService.createSavedUpi(req.user.id, req.body);
+  res.status(201).json(new ApiResponse(201, data, data.message));
+});
+
+export const updateSavedUpi = asyncHandler(async (req, res) => {
+  const data = await rewardsService.updateSavedUpi(req.user.id, req.params.id, req.body);
+  res.status(200).json(new ApiResponse(200, data, data.message));
+});
+
+export const deleteSavedUpi = asyncHandler(async (req, res) => {
+  const data = await rewardsService.deleteSavedUpi(req.user.id, req.params.id);
+  res.status(200).json(new ApiResponse(200, data, data.message));
+});

@@ -352,6 +352,7 @@ model User {
   driverStreak         DriverStreak?
   scratchCards         ScratchCard[]
   walletTransactions   WalletTransaction[]
+  savedUpis            SavedUpi[]
 
   @@index([status, deletedAt])
   @@index([createdAt])
@@ -1555,4 +1556,20 @@ model WalletTransaction {
   @@index([userId, timestamp])
   @@index([type, payoutStatus, timestamp])
   @@map("wallet_transactions")
+}
+
+model SavedUpi {
+  id         String   @id @default(cuid())
+  userId     String   @map("user_id")
+  upiId      String   @map("upi_id") @db.VarChar(100)
+  label      String?  @db.VarChar(60)
+  isDefault  Boolean  @default(false) @map("is_default")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, upiId])
+  @@index([userId, isDefault])
+  @@map("saved_upis")
 }
