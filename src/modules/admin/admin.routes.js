@@ -1,3 +1,7 @@
+import { readFestival, writeFestival } from '../festival/festival.controller.js';
+import { festivalUpdate } from '../festival/festival.validation.js';
+import { setMarker } from '../vehicleMarkers/marker.controller.js';
+import { markerUpdate } from '../vehicleMarkers/marker.validation.js';
 import { Router } from 'express';
 import { authenticateAdmin, requireAdminPermission } from '../../middlewares/adminAuth.middleware.js';
 import { validate } from '../../middlewares/validate.middleware.js';
@@ -359,6 +363,11 @@ router.delete(
 // ==============================================================================
 // 11. PROMOTIONAL BANNERS MANAGEMENT
 // ==============================================================================
+
+router.get('/festival', requireAdminPermission('banners.manage'), readFestival);
+router.put('/festival', requireAdminPermission('banners.manage'), validate(festivalUpdate), writeFestival);
+
+router.put('/vehicle-marker', requireAdminPermission('banners.manage'), validate(markerUpdate), setMarker);
 
 // List all banners
 router.get(

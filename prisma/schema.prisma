@@ -1573,3 +1573,15 @@ model SavedUpi {
   @@index([userId, isDefault])
   @@map("saved_upis")
 }
+
+model VehicleMarker {
+  kind String @id @db.VarChar(8)
+  png Bytes @db.MediumBlob
+  updatedAt DateTime @updatedAt
+}
+
+model FestivalTheme {
+  id Int @id
+  config Json
+  updatedAt DateTime @updatedAt
+}
