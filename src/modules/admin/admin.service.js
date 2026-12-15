@@ -1,3 +1,4 @@
+import { dashboardSummary } from './dashboard-summary.js';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { prisma, withDbTimeout } from '../../config/db.js';
@@ -447,62 +448,24 @@ export const adminChangePassword = async (adminId, { currentPassword, newPasswor
 export const getDashboardStats = async () => {
   return await withDbTimeout(
     async () => {
-      const [
-        totalUsers,
-        activeUsers,
-        totalDrivers,
-        pendingDrivers,
-        totalVehicles,
-        pendingVehicles,
-        activeRides,
-        completedRides,
-        totalBookings,
-        openReports,
-        totalCommunities,
-      ] = await Promise.all([
-        prisma.user.count({ where: { deletedAt: null } }),
-        prisma.user.count({ where: { status: 'ACTIVE', deletedAt: null } }),
-        prisma.driverProfile.count(),
+      const [users, drivers, pendingDrivers, totalVehicles, pendingVehicles, rides,
+        totalBookings, openReports, totalCommunities, pendingParking, unresolvedSos] = await Promise.all([
+        prisma.user.groupBy({ by: ['status'], where: { deletedAt: null }, _count: true }),
+        prisma.driverProfile.groupBy({ by: ['verificationStatus'], _count: true }),
         prisma.driverProfile.count({ where: { verificationStatus: 'PENDING', NOT: { licenseNumber: { startsWith: 'DL_' } } } }),
         prisma.vehicle.count({ where: { deletedAt: null } }),
         prisma.vehicle.count({ where: { status: 'PENDING', deletedAt: null } }),
-        prisma.ride.count({ where: { status: { in: ['PUBLISHED', 'IN_PROGRESS', 'FULL'] } } }),
-        prisma.ride.count({ where: { status: 'COMPLETED' } }),
+        prisma.ride.groupBy({ by: ['status'], _count: true }),
         prisma.booking.count(),
         prisma.rideReport.count({ where: { status: { in: ['OPEN', 'UNDER_INVESTIGATION'] } } }),
         prisma.community.count({ where: { deletedAt: null, isActive: true } }),
+        prisma.parkingKyc.count({ where: { status: 'PENDING' } }),
+        sosService.unresolvedCount(),
       ]);
-
-      return {
-        users: {
-          total: totalUsers,
-          active: activeUsers,
-          suspended: totalUsers - activeUsers,
-        },
-        drivers: {
-          total: totalDrivers,
-          pendingVerification: pendingDrivers,
-          approved: totalDrivers - pendingDrivers,
-        },
-        vehicles: {
-          total: totalVehicles,
-          pendingVerification: pendingVehicles,
-        },
-        rides: {
-          active: activeRides,
-          completed: completedRides,
-          total: activeRides + completedRides,
-        },
-        bookings: {
-          total: totalBookings,
-        },
-        trustAndSafety: {
-          openReports,
-        },
-        communities: {
-          total: totalCommunities,
-        },
-      };
+      return dashboardSummary({
+        users, drivers, pendingDrivers, totalVehicles, pendingVehicles, rides,
+        totalBookings, openReports, totalCommunities, pendingParking, unresolvedSos
+      });
     }
   );
 };

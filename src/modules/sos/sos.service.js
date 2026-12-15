@@ -26,6 +26,16 @@ const loadIncidents = () => {
   }
 };
 
+// Keep unreadable incident storage distinct from an empty queue.
+export const unresolvedCount = async () => {
+  try {
+    const rows = JSON.parse(await fs.promises.readFile(INCIDENTS_FILE, 'utf8'));
+    return rows.filter(row => row.status !== 'RESOLVED').length;
+  } catch {
+    return null;
+  }
+};
+
 const saveIncidents = (incidents) => {
   try {
     fs.writeFileSync(INCIDENTS_FILE, JSON.stringify(incidents, null, 2), 'utf-8');
