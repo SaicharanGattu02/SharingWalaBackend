@@ -4798,7 +4798,8 @@ const buildDynamicBudget = ({ city, distanceKm, days, travelers, tier = 'budget'
   const activities = Math.round((city.actPerDay || 450) * T.act * Math.max(1, days * 0.7));
 
   const subTotal = travelCost + stay + food + local + activities;
-  const bufferRatio = Number(globePricingConfig.bufferRatio) || 0.05;
+  const configuredBuffer = Number(globePricingConfig.bufferRatio ?? 0.05);
+  const bufferRatio = Number.isFinite(configuredBuffer) && configuredBuffer >= 0 ? configuredBuffer : 0.05;
   const buffer = Math.round(subTotal * bufferRatio);
   const total = subTotal + buffer;
   const benchmark = Math.round(total * 1.085);
@@ -4809,11 +4810,12 @@ const buildDynamicBudget = ({ city, distanceKm, days, travelers, tier = 'budget'
     { label: 'Food', amount: food, color: '#10B981' },
     { label: 'Local transport', amount: local, color: '#06B6D4' },
     { label: 'Activities', amount: activities, color: '#A855F7' },
-    { label: 'Buffer (5%)', amount: buffer, color: '#64748B' },
+    { label: `Buffer (${Number((bufferRatio * 100).toFixed(2))}%)`, amount: buffer, color: '#64748B' },
   ];
 
   return {
     pricePerPerson: total,
+    bufferRatio,
     groupTotal: total * n,
     youSave: Math.max(250, benchmark - total),
     stayPerNight: Math.round(stay / nights),
@@ -5051,6 +5053,7 @@ export const getGlobeDestinations = async ({
         seasonNote: city.seasonNote,
         distanceKm,
         pricePerPerson: budget.pricePerPerson,
+        bufferRatio: budget.bufferRatio,
         groupOf2: budget.groupTotal,
         youSave: budget.youSave,
         stayPerNight: budget.stayPerNight,
