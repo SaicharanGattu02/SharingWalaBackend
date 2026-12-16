@@ -893,7 +893,7 @@ export const offerRide = async (userId, data) => {
       },
     },
     include: {
-      driver: { include: { user: true } },
+      driver: { include: { user: { select: { id: true, displayName: true, avatarUrl: true, phone: true, gender: true } } } },
       vehicle: true,
       pricing: true,
       stops: true,
@@ -928,6 +928,22 @@ export const getMyOfferedRides = async (userId, query = {}) => {
 
   const statusParam = (query.status || 'active').toLowerCase();
 
+  // Past-ride modes (history / completed / cancelled / all) grow forever. Paged
+  // on request (`paginate=true` or a `cursor`): pages of `limit` (default 20,
+  // max 50), newest first, keyed by departure time so new rides never shift or
+  // duplicate items between pages. The response is then
+  // { items, nextCursor, hasMore }; unpaged callers get the plain list as before.
+  const paged =
+    statusParam !== 'active' &&
+    (query.paginate === true || query.paginate === 'true' || query.cursor != null);
+  const pageLimit = Math.min(50, Math.max(1, parseInt(query.limit, 10) || 20));
+  const cursorMs = Number(query.cursor);
+  const before = paged && Number.isFinite(cursorMs) && cursorMs > 0 ? new Date(cursorMs) : null;
+  const depMs = (d) => {
+    const t = d ? new Date(d).getTime() : NaN;
+    return Number.isFinite(t) ? t : 0;
+  };
+
   const getStrangerTrips = async () => {
     try {
       const { getStrangerTripsByHost, formatStrangerTripForOffered, isDateTimePast } = await import('../stranger/stranger.service.js');
@@ -953,8 +969,29 @@ export const getMyOfferedRides = async (userId, query = {}) => {
     }
   };
 
+  // Stranger trips are in memory: order and cut them the same way as DB rides.
+  const strangerPage = async () => {
+    const list = await getStrangerTrips();
+    if (!paged) return list;
+    return list
+      .filter((st) => !before || depMs(st.departureAt || st.date) < before.getTime())
+      .sort((a, b) => depMs(b.departureAt || b.date) - depMs(a.departureAt || a.date));
+  };
+  const toPage = (entries, sourceHasMore) => {
+    entries.sort((a, b) => b.at - a.at);
+    const page = entries.slice(0, pageLimit);
+    const hasMore = sourceHasMore || entries.length > pageLimit;
+    return {
+      items: page.map((e) => e.item),
+      nextCursor: hasMore && page.length ? String(page[page.length - 1].at) : null,
+      hasMore: hasMore && page.length > 0,
+    };
+  };
+
   if (!driver) {
-    return await getStrangerTrips();
+    if (!paged) return await getStrangerTrips();
+    const trips = await strangerPage();
+    return toPage(trips.map((st) => ({ item: st, at: depMs(st.departureAt || st.date) })), false);
   }
 
   let statusCondition;
@@ -976,11 +1013,12 @@ export const getMyOfferedRides = async (userId, query = {}) => {
       driverId: driver.id,
       ...(statusCondition ? { status: statusCondition } : {}),
       ...(dateCondition ? { departureAt: dateCondition } : {}),
+      ...(before ? { departureAt: { lt: before } } : {}),
     },
     include: {
       vehicle: true,
       pricing: true,
-      driver: { include: { user: true } },
+      driver: { include: { user: { select: { id: true, displayName: true, avatarUrl: true, phone: true, gender: true } } } },
       bookings: {
         include: {
           passenger: {
@@ -992,10 +1030,12 @@ export const getMyOfferedRides = async (userId, query = {}) => {
         orderBy: { createdAt: 'desc' },
       },
     },
-    orderBy: { departureAt: 'asc' },
+    orderBy: { departureAt: paged ? 'desc' : 'asc' },
+    ...(paged ? { take: pageLimit + 1 } : {}),
   });
 
   const result = [];
+  const resultAt = new Map();
   for (const r of rides) {
     const formatted = formatRideForFlutter(r);
     if (statusParam === 'active' && (formatted.isExpired || formatted.status === 'expired')) {
@@ -1027,17 +1067,23 @@ export const getMyOfferedRides = async (userId, query = {}) => {
       };
     });
     result.push(formatted);
+    resultAt.set(formatted.id, depMs(r.departureAt));
   }
 
   // Include any stranger trips posted by this user
-  const strangerList = await getStrangerTrips();
+  const strangerList = await strangerPage();
   for (const st of strangerList) {
     if (!result.some((r) => r.id === st.id)) {
       result.push(st);
+      resultAt.set(st.id, depMs(st.departureAt || st.date));
     }
   }
 
-  return result;
+  if (!paged) return result;
+  return toPage(
+    result.map((item) => ({ item, at: resultAt.get(item.id) ?? 0 })),
+    rides.length > pageLimit
+  );
 };
 
 /**
@@ -1087,7 +1133,7 @@ export const getOfferedRidePassengers = async (userId, rideId) => {
       where: { id: rideId, driver: { userId } },
       include: {
         vehicle: true,
-        driver: { include: { user: true } },
+        driver: { include: { user: { select: { id: true, displayName: true, avatarUrl: true, phone: true, gender: true } } } },
         ridesGenerated: {
           include: {
             vehicle: true,
@@ -2334,7 +2380,7 @@ export const updateOfferedRide = async (userId, rideId, data) => {
   const updatedRide = await prisma.ride.findUnique({
     where: { id: rideId },
     include: {
-      driver: { include: { user: true } },
+      driver: { include: { user: { select: { id: true, displayName: true, avatarUrl: true, phone: true, gender: true } } } },
       vehicle: true,
       pricing: true,
       stops: true,

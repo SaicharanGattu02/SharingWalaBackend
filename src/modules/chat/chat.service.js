@@ -924,24 +924,33 @@ export const getUserConversations = async (userId, typeFilter = null, search = n
     strangerSnapshot = getStrangerStoreSnapshot();
   } catch (_) {}
 
-  // Calculate unread counts for each conversation
+  // Unread counts for every conversation in ONE grouped query (was one COUNT
+  // per conversation, fired all at once, which could drain the DB pool).
+  const unreadByConversation = new Map();
+  if (participations.length) {
+    const unreadGroups = await prisma.chatMessage.groupBy({
+      by: ['conversationId'],
+      where: {
+        senderId: { not: userId },
+        isDeleted: false,
+        OR: participations.map((p) => ({
+          conversationId: p.conversation.id,
+          createdAt: { gt: p.lastReadAt || new Date(0) },
+          // Only what this user may see: not before they cleared the chat, and
+          // nothing from people they blocked after blocking them.
+          ...visibleMessagesWhere(userId, p, blockMap),
+        })),
+      },
+      _count: { _all: true },
+    });
+    for (const g of unreadGroups) unreadByConversation.set(g.conversationId, g._count._all);
+  }
+
   const results = await Promise.all(
     participations.map(async (p) => {
       const conv = p.conversation;
-      const lastRead = p.lastReadAt || new Date(0);
-      // Only what this user may see: not before they cleared the chat, and
-      // nothing from people they blocked after blocking them.
       const visible = visibleMessagesWhere(userId, p, blockMap);
-
-      const unreadCount = await prisma.chatMessage.count({
-        where: {
-          conversationId: conv.id,
-          createdAt: { gt: lastRead },
-          senderId: { not: userId },
-          isDeleted: false,
-          ...visible,
-        },
-      });
+      const unreadCount = unreadByConversation.get(conv.id) || 0;
 
       const meta = resolveConversationMetadata(conv, userId, strangerSnapshot);
       const otherParticipant = conv.participants?.find((part) => part.userId !== userId);

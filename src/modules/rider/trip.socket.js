@@ -179,8 +179,8 @@ export const registerTripSocketHandlers = (io, socket) => {
       });
 
       // Broadcast immediately to all connected passengers and monitoring listeners
+      // (one event per fix; the old duplicate 'trip:vehicle_moved' is gone).
       io.to(`trip:${tripId}`).emit('trip:location_update', telemetry);
-      io.to(`trip:${tripId}`).emit('trip:vehicle_moved', telemetry);
     } catch (err) {
       console.warn('[TripSocket] Error handling trip location update:', err.message);
     }

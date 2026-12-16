@@ -2,9 +2,34 @@ import { PrismaClient } from '@prisma/client';
 import { env } from './env.js';
 import { ApiError } from '../utils/apiError.js';
 
+/**
+ * DATABASE_URL with connection-pool settings filled in when it does not set them:
+ *  - connection_limit: DB_CONNECTION_LIMIT (default 20). Prisma's own default
+ *    is CPUs*2+1, often too small for chat lists, live trips and socket auth at
+ *    once. Keep (limit x server instances) below MySQL's max_connections.
+ *  - pool_timeout: seconds a query waits for a free connection (default 10).
+ * Values already in the URL always win.
+ */
+export const buildDatabaseUrl = (rawUrl, limitEnv = process.env.DB_CONNECTION_LIMIT) => {
+  if (!rawUrl) return rawUrl;
+  try {
+    const url = new URL(rawUrl);
+    const limit = parseInt(limitEnv, 10);
+    if (!url.searchParams.has('connection_limit')) {
+      url.searchParams.set('connection_limit', String(Number.isFinite(limit) && limit > 0 ? limit : 20));
+    }
+    if (!url.searchParams.has('pool_timeout')) url.searchParams.set('pool_timeout', '10');
+    return url.toString();
+  } catch {
+    return rawUrl; // unparseable: let Prisma report it as before
+  }
+};
+
 const prismaClientSingleton = () => {
+  const url = buildDatabaseUrl(env.databaseUrl);
   return new PrismaClient({
     log: env.nodeEnv === 'development' ? ['error', 'warn'] : ['error'],
+    ...(url ? { datasources: { db: { url } } } : {}),
   });
 };
 

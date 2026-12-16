@@ -4858,7 +4858,7 @@ export const getGlobeWeather = async ({ lat, lon } = {}) => {
       `https://api.open-meteo.com/v1/forecast?latitude=${numLat}&longitude=${numLon}` +
       `&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code` +
       `&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,weather_code&timezone=auto`;
-    const resp = await fetch(url);
+    const resp = await fetch(url, { signal: AbortSignal.timeout(5000) });
     if (!resp.ok) throw new Error('Weather upstream error');
     const json = await resp.json();
 
@@ -4885,6 +4885,8 @@ export const getGlobeWeather = async ({ lat, lon } = {}) => {
       updated: new Date().toISOString(),
     };
 
+    // Keyed by 0.01° cells, so bound it: drop the oldest entry past the cap.
+    if (WEATHER_CACHE.size >= 500) WEATHER_CACHE.delete(WEATHER_CACHE.keys().next().value);
     WEATHER_CACHE.set(key, { fetchedAt: Date.now(), data });
     return data;
   } catch {

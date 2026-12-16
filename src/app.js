@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
+import compression from 'compression';
 import path from 'path';
 import { env } from './config/env.js';
 import routes from './routes/index.js';
@@ -57,6 +58,10 @@ app.use(
     exposedHeaders: ['Content-Range', 'X-Content-Range'],
   })
 );
+
+// Gzip/deflate responses over 1 KB (JSON lists shrink ~70-90% on mobile data).
+// Skips already-compressed types and clients that do not send Accept-Encoding.
+app.use(compression({ threshold: 1024 }));
 
 // Logging Middleware
 if (env.nodeEnv === 'development') {

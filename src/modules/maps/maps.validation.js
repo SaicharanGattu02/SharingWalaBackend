@@ -43,6 +43,8 @@ export const computeRouteSchema = {
     destLng: lngSchema,
     isBike: z.boolean().default(true),
     highQuality: z.boolean().default(false),
+    // Turn-by-turn steps for in-app navigation (live trip only: bigger payload).
+    withSteps: z.boolean().default(false),
     intermediates: z
       .array(
         z.object({
@@ -50,7 +52,9 @@ export const computeRouteSchema = {
           lng: lngSchema,
         })
       )
-      .max(10)
+      // Routes API limit. The live trip routes through every remaining stop;
+      // the old cap of 10 rejected larger rides and left them with straight lines.
+      .max(25)
       .optional(),
   }),
 };

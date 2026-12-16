@@ -181,6 +181,48 @@ export const getPlaceDetails = async ({ placeId, sessionToken }) => {
   return result;
 };
 
+const ROUTE_FIELDS =
+  'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.description';
+const STEP_FIELDS = [
+  'routes.legs.steps.distanceMeters',
+  'routes.legs.steps.staticDuration',
+  'routes.legs.steps.startLocation',
+  'routes.legs.steps.endLocation',
+  'routes.legs.steps.navigationInstruction',
+].join(',');
+
+const parseSeconds = (raw) => {
+  const str = String(raw || '0s');
+  return str.endsWith('s') ? Math.round(parseFloat(str.slice(0, -1)) || 0) : 0;
+};
+
+/**
+ * Flattens the turn-by-turn steps of every leg for in-app navigation.
+ * legIndex tells the app where one leg (stop to stop) ends and the next begins.
+ */
+const extractSteps = (route) => {
+  const steps = [];
+  const legs = Array.isArray(route?.legs) ? route.legs : [];
+  legs.forEach((leg, legIndex) => {
+    for (const step of Array.isArray(leg?.steps) ? leg.steps : []) {
+      const start = step?.startLocation?.latLng;
+      const end = step?.endLocation?.latLng;
+      steps.push({
+        legIndex,
+        maneuver: step?.navigationInstruction?.maneuver || 'MANEUVER_UNSPECIFIED',
+        instruction: step?.navigationInstruction?.instructions || '',
+        distanceMeters: Number(step?.distanceMeters || 0),
+        durationSeconds: parseSeconds(step?.staticDuration),
+        startLat: Number(start?.latitude ?? 0),
+        startLng: Number(start?.longitude ?? 0),
+        endLat: Number(end?.latitude ?? 0),
+        endLng: Number(end?.longitude ?? 0),
+      });
+    }
+  });
+  return steps;
+};
+
 const callRoutesApi = async ({
   apiKey,
   originLat,
@@ -190,6 +232,7 @@ const callRoutesApi = async ({
   travelMode,
   intermediates,
   highQuality,
+  withSteps = false,
 }) => {
   const body = {
     origin: {
@@ -216,8 +259,7 @@ const callRoutesApi = async ({
     headers: {
       'Content-Type': 'application/json',
       'X-Goog-Api-Key': apiKey,
-      'X-Goog-FieldMask':
-        'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.description',
+      'X-Goog-FieldMask': withSteps ? `${ROUTE_FIELDS},${STEP_FIELDS}` : ROUTE_FIELDS,
     },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -247,6 +289,7 @@ const callRoutesApi = async ({
     formattedDuration: `${Math.max(1, Math.ceil(durationSeconds / 60))} min`,
     routeDescription: firstRoute.description || '',
     travelMode,
+    ...(withSteps ? { steps: extractSteps(firstRoute) } : {}),
   };
 };
 
@@ -258,6 +301,7 @@ export const computeRoute = async ({
   isBike = true,
   highQuality = false,
   intermediates = [],
+  withSteps = false,
 }) => {
   assertNonZeroCoord(originLat, originLng, 'origin');
   assertNonZeroCoord(destLat, destLng, 'destination');
@@ -265,7 +309,7 @@ export const computeRoute = async ({
 
   const round = (n) => Number(n).toFixed(4);
   const viaKey = (intermediates || []).map((p) => `${round(p.lat)},${round(p.lng)}`).join('|');
-  const cacheKey = `${round(originLat)},${round(originLng)}->${round(destLat)},${round(destLng)}|${isBike ? 'B' : 'D'}|${highQuality ? 'HQ' : 'OV'}|${viaKey}`;
+  const cacheKey = `${round(originLat)},${round(originLng)}->${round(destLat)},${round(destLng)}|${isBike ? 'B' : 'D'}|${highQuality ? 'HQ' : 'OV'}|${withSteps ? 'S' : ''}|${viaKey}`;
   const cached = getCached(routeCache, cacheKey);
   if (cached) return cached;
 
@@ -279,6 +323,7 @@ export const computeRoute = async ({
     travelMode: primaryMode,
     intermediates,
     highQuality,
+    withSteps,
   });
 
   if (!route && isBike) {
@@ -291,6 +336,7 @@ export const computeRoute = async ({
       travelMode: 'DRIVE',
       intermediates,
       highQuality,
+      withSteps,
     });
   }
 

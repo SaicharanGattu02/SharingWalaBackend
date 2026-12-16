@@ -1542,8 +1542,17 @@ export const requestSeatOnRide = async (
 export const getUserMyRides = async (userId, query = {}) => {
   const search = (query.search || query.q || '').trim().toLowerCase();
   const tabFilter = (query.type || query.tab || query.filter || '').trim().toLowerCase();
-  // History grows forever; return the most recent N (default 100, max 200).
-  const historyLimit = Math.min(200, Math.max(1, parseInt(query.limit, 10) || 100));
+  // History grows forever. Paged (opt-in: `paginate=true` or a `cursor`): pages of
+  // `limit` (default 20, max 50), newest first, keyed by departure time so new
+  // rides never shift or duplicate items between pages. Unpaged (older app
+  // builds): the most recent N (default 100, max 200) as before.
+  const historyPaged = query.paginate === true || query.paginate === 'true' || query.cursor != null;
+  const historyLimit = historyPaged
+    ? Math.min(50, Math.max(1, parseInt(query.limit, 10) || 20))
+    : Math.min(200, Math.max(1, parseInt(query.limit, 10) || 100));
+  const cursorMs = Number(query.cursor);
+  const historyBefore = historyPaged && Number.isFinite(cursorMs) && cursorMs > 0 ? new Date(cursorMs) : null;
+  let historyNextCursor = null;
 
   // Role filtering support (via query: role=host/guest, activeRole=host/guest, isHost=true/false)
   const rawRole = (query.role || query.activeRole || query.userRole || query.mode || '').trim().toLowerCase();
@@ -1610,6 +1619,28 @@ export const getUserMyRides = async (userId, query = {}) => {
   // ----------------------------------------------------
   // 1. History: Completed & Cancelled trips (Driver + Passenger)
   // ----------------------------------------------------
+  // Search runs in the queries (not after), so every page is full of matches
+  // and paging reaches older matches too. Every word must match some field, so
+  // "honda city" matches make "Honda" + model "City" (the DB stores them apart).
+  const searchWords = search ? [...new Set(search.split(/\s+/).filter(Boolean))] : [];
+  const matchesSearch = (r) => {
+    const fields = [r.origin, r.destination, r.driverName, r.vehicleName]
+      .filter((v) => typeof v === 'string')
+      .map((v) => v.toLowerCase());
+    return searchWords.every((w) => fields.some((v) => v.includes(w)));
+  };
+  const rideSearchWhere = searchWords.length
+    ? searchWords.map((w) => ({
+        OR: [
+          { startLocationName: { contains: w } },
+          { endLocationName: { contains: w } },
+          { driver: { user: { displayName: { contains: w } } } },
+          { vehicle: { make: { contains: w } } },
+          { vehicle: { model: { contains: w } } },
+        ],
+      }))
+    : null;
+
   const buildHistory = async () => {
     const [hostedHistory, passengerHistoryBookings] = await Promise.all([
       // 1a. Hosted rides that are COMPLETED, CANCELLED, or past departure (Host perspective)
@@ -1621,10 +1652,12 @@ export const getUserMyRides = async (userId, query = {}) => {
                 { status: { in: ['COMPLETED', 'CANCELLED'] } },
                 { departureAt: { lt: new Date() } },
               ],
+              ...(historyBefore ? { departureAt: { lt: historyBefore } } : {}),
+              ...(rideSearchWhere ? { AND: rideSearchWhere } : {}),
             },
             include: { vehicle: vehicleSelect, pricing: true, driver: driverSelect, bookings: hostBookingsInclude },
             orderBy: { departureAt: 'desc' },
-            take: historyLimit,
+            take: historyLimit + 1,
           })
         : [],
       // 1b. Passenger bookings that are COMPLETED or CANCELLED or REJECTED (Guest perspective)
@@ -1632,7 +1665,11 @@ export const getUserMyRides = async (userId, query = {}) => {
         ? prisma.booking.findMany({
             where: {
               passengerId: userId,
-              ride: { driver: { userId: { not: userId } } },
+              ride: {
+                driver: { userId: { not: userId } },
+                ...(historyBefore ? { departureAt: { lt: historyBefore } } : {}),
+                ...(rideSearchWhere ? { AND: rideSearchWhere } : {}),
+              },
               OR: [
                 { status: { in: ['COMPLETED', 'CANCELLED', 'REJECTED'] } },
                 { ride: { status: { in: ['COMPLETED', 'CANCELLED'] } } },
@@ -1641,8 +1678,9 @@ export const getUserMyRides = async (userId, query = {}) => {
             include: {
               ride: { include: { driver: driverSelect, vehicle: vehicleSelect, pricing: true, stops: true } },
             },
-            orderBy: { createdAt: 'desc' },
-            take: historyLimit,
+            // Paged: same key as hosted rides, so the merged page is in order.
+            orderBy: historyPaged ? { ride: { departureAt: 'desc' } } : { createdAt: 'desc' },
+            take: historyLimit + 1,
           })
         : [],
     ]);
@@ -1680,9 +1718,12 @@ export const getUserMyRides = async (userId, query = {}) => {
     if (mod) {
       for (const st of trips) {
         if (mod.isDateTimePast(st.date, st.time) || ['CANCELLED', 'COMPLETED', 'EXPIRED'].includes(st.status)) {
+          if (historyBefore && depMs(st.departureAt || st.date) >= historyBefore.getTime()) continue;
           if (!seen.has(st.id)) {
+            const item = mod.formatStrangerTripForOffered(st);
+            if (!matchesSearch(item)) continue;
             seen.add(st.id);
-            history.push({ item: mod.formatStrangerTripForOffered(st), at: depMs(st.departureAt || st.date) });
+            history.push({ item, at: depMs(st.departureAt || st.date) });
           }
         }
       }
@@ -1690,7 +1731,17 @@ export const getUserMyRides = async (userId, query = {}) => {
 
     // Newest first, by the real departure time (the display "date" is "Today"/"Mar 5").
     history.sort((a, b) => b.at - a.at);
-    return history.map((h) => h.item);
+    if (!historyPaged) return history.map((h) => h.item);
+
+    // Each source fetched limit+1, so anything past the first `limit` merged
+    // items (or a source with an extra row) means there is another page.
+    const page = history.slice(0, historyLimit);
+    const hasMore =
+      history.length > historyLimit ||
+      hostedHistory.length > historyLimit ||
+      passengerHistoryBookings.length > historyLimit;
+    if (hasMore && page.length) historyNextCursor = String(page[page.length - 1].at);
+    return page.map((h) => h.item);
   };
 
   // ----------------------------------------------------
@@ -1816,15 +1867,7 @@ export const getUserMyRides = async (userId, query = {}) => {
   ]);
 
   // Apply optional search filter
-  const applySearch = (list) => {
-    if (!search) return list;
-    return list.filter((r) =>
-      (r.origin && r.origin.toLowerCase().includes(search)) ||
-      (r.destination && r.destination.toLowerCase().includes(search)) ||
-      (r.driverName && r.driverName.toLowerCase().includes(search)) ||
-      (r.vehicleName && r.vehicleName.toLowerCase().includes(search))
-    );
-  };
+  const applySearch = (list) => (search ? list.filter(matchesSearch) : list);
 
   const filteredHistory = applySearch(history);
   const filteredRecurring = applySearch(recurring);
@@ -1832,7 +1875,11 @@ export const getUserMyRides = async (userId, query = {}) => {
   const filteredRequested = applySearch(requested);
 
   // Return tab-specific array if client explicitly requests tab
-  if (tabFilter === 'history') return filteredHistory;
+  if (tabFilter === 'history') {
+    return historyPaged
+      ? { items: filteredHistory, nextCursor: historyNextCursor, hasMore: historyNextCursor != null }
+      : filteredHistory;
+  }
   if (tabFilter === 'recurring') return filteredRecurring;
   if (tabFilter === 'offered') return filteredOffered;
   if (tabFilter === 'requested') return filteredRequested;
@@ -1851,6 +1898,7 @@ export const getUserMyRides = async (userId, query = {}) => {
     active: filteredOffered.length > 0 ? filteredOffered : filteredRequested,
     upcoming: filteredRequested,
     completed: filteredHistory.filter((h) => h.status === 'completed'),
+    ...(historyPaged ? { historyNextCursor, historyHasMore: historyNextCursor != null } : {}),
   };
 };
 
@@ -1921,7 +1969,7 @@ export const getActiveRideTracking = async (userId, rideId) => {
   const ride = await prisma.ride.findUnique({
     where: { id: targetRideId },
     include: {
-      driver: { include: { user: true } },
+      driver: { include: { user: { select: { id: true, displayName: true, avatarUrl: true, phone: true, gender: true } } } },
       vehicle: true,
       pricing: true,
       route: { include: { waypoints: { orderBy: { sequence: 'asc' } } } },
