@@ -3,14 +3,13 @@ import { z } from 'zod';
 const money = z.coerce.number().positive('Amount must be more than zero').max(10_000_000, 'Amount is too large')
   .transform((n) => Math.round(n * 100) / 100);
 const optionalMoney = z.union([z.null(), z.coerce.number().min(0).max(100_000_000).transform((n) => Math.round(n * 100) / 100)]).optional();
-const groupTypes = ['CUSTOM', 'STRANGER_TRIP', 'BIKER_TRIP', 'MEETUP', 'RIDE'];
 
 export const createGroupSchema = {
   body: z.object({
     name: z.string().trim().min(1, 'Give the book a name').max(80),
     emoji: z.string().max(16).optional().nullable(),
-    type: z.enum(groupTypes).default('CUSTOM'),
-    linkId: z.string().max(64).optional().nullable(),
+    // Trip books are made via POST /groups/link (membership is verified there).
+    type: z.literal('CUSTOM').default('CUSTOM'),
     totalBudget: optionalMoney,
     memberUserIds: z.array(z.string().max(40)).max(50).default([]),
   }),
@@ -18,7 +17,7 @@ export const createGroupSchema = {
 
 export const openLinkedGroupSchema = {
   body: z.object({
-    type: z.enum(['STRANGER_TRIP', 'BIKER_TRIP', 'MEETUP', 'RIDE']),
+    type: z.enum(['STRANGER_TRIP', 'BIKER_TRIP', 'MEETUP']),
     linkId: z.string().min(1).max(64),
     name: z.string().trim().max(80).optional(),
     emoji: z.string().max(16).optional(),

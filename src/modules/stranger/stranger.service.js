@@ -5464,3 +5464,31 @@ export const isStrangerGroupMember = (kind, entityId, userId) => {
 
 /** Live in-memory stranger data (read-only use): avoids re-reading the JSON file. */
 export const getStrangerStoreSnapshot = () => ({ strangerMeetups, strangerTrips, strangerPlans });
+
+/**
+ * Who belongs to a stranger trip / meetup (host + confirmed people), for the
+ * shared expense book. Read-only. Returns null when it does not exist.
+ * @param {'STRANGER_TRIP'|'MEETUP'} type
+ */
+export const getStrangerGroupMembers = (type, id) => {
+  if (type === 'STRANGER_TRIP') {
+    const trip = findStrangerTrip(id);
+    if (!trip) return null;
+    const confirmed = (trip.passengers || [])
+      .filter((p) => p.isConfirmed || p.status === 'Confirmed' || p.status === 'accepted')
+      .map((p) => p.passengerId);
+    return {
+      title: `${String(trip.origin || '').split(',')[0]} → ${String(trip.destination || '').split(',')[0]}`,
+      memberIds: [trip.hostId, ...confirmed].filter(Boolean),
+    };
+  }
+  if (type === 'MEETUP') {
+    const meetup = strangerMeetups.find((m) => m.id === id);
+    if (!meetup) return null;
+    return {
+      title: meetup.title,
+      memberIds: [meetup.hostId, ...(meetup.rsvpedUserIds || [])].filter(Boolean),
+    };
+  }
+  return null;
+};

@@ -4,6 +4,7 @@ import { ApiError } from '../../utils/apiError.js';
 import { toAbsoluteUrl } from '../../utils/urlHelper.js';
 import { DEFAULT_CATEGORIES, DEFAULT_CATEGORY_KEYS, guessCategoryKey } from './expense.categories.js';
 import { computeShares, computeBalances, simplifyDebts, toPaise, toRupees } from './expense.math.js';
+import { getStrangerGroupMembers } from '../stranger/stranger.service.js';
 
 const TRIP_TYPES = new Set(['STRANGER_TRIP', 'BIKER_TRIP', 'MEETUP', 'RIDE']);
 const num = (d) => (d == null ? null : Number(d));
@@ -229,16 +230,14 @@ export const listGroups = async (userId, { includeArchived = false } = {}) => {
   });
 };
 
-export const createGroup = async (userId, { name, emoji, type = 'CUSTOM', linkId, totalBudget, memberUserIds = [] }) => {
-  if (type === 'SOLO') throw new ApiError(400, 'Use the personal tracker for solo spending');
+export const createGroup = async (userId, { name, emoji, totalBudget, memberUserIds = [] }) => {
   const valid = memberUserIds.length
     ? (await prisma.user.findMany({ where: { id: { in: memberUserIds } }, select: { id: true } })).map((u) => u.id)
     : [];
   return getGroupDetail((await createGroupRecord({
     name: name.trim(),
     emoji: emoji || null,
-    type,
-    linkId: TRIP_TYPES.has(type) ? linkId || null : null,
+    type: 'CUSTOM',
     createdById: userId,
     totalBudget: totalBudget ?? null,
   }, [userId, ...valid])).id, userId);
@@ -266,6 +265,16 @@ export const openLinkedGroup = async (userId, { type, linkId, name, emoji }) => 
     tripMemberIds = [trip.organizerId, ...members.map((m) => m.userId)];
     if (!tripMemberIds.includes(userId)) throw new ApiError(403, 'Only riders of this trip can open its expense book');
     name = name || trip.title;
+  } else if (type === 'STRANGER_TRIP' || type === 'MEETUP') {
+    const info = getStrangerGroupMembers(type, linkId);
+    if (!info) throw new ApiError(404, type === 'MEETUP' ? 'Meetup not found' : 'Trip not found');
+    tripMemberIds = info.memberIds;
+    if (!tripMemberIds.includes(userId)) {
+      throw new ApiError(403, type === 'MEETUP'
+        ? 'Join the meetup first to see its expenses'
+        : 'Only the host and confirmed travellers can open this trip\'s expenses');
+    }
+    name = name || info.title;
   }
 
   if (!group) {
@@ -277,9 +286,9 @@ export const openLinkedGroup = async (userId, { type, linkId, name, emoji }) => 
       createdById: userId,
     }, [userId, ...tripMemberIds]);
   } else {
-    // Keep a Biker trip book's members in step with the trip; add the caller.
-    const want = Array.from(new Set(type === 'BIKER_TRIP' ? [userId, ...tripMemberIds] : []));
-    if (want.length) await addMembersInternal(group.id, want);
+    // Keep the book's members in step with the trip (new riders / RSVPs),
+    // and always include the caller (verified above, or via join code).
+    await addMembersInternal(group.id, Array.from(new Set([userId, ...tripMemberIds])));
   }
   return getGroupDetail(group.id, userId);
 };
