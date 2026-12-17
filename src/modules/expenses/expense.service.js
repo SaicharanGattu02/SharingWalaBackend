@@ -226,6 +226,14 @@ export const listGroups = async (userId, { includeArchived = false } = {}) => {
       totalBudget: num(g.totalBudget),
       expenseCount: gx.length,
       ...groupSummaryFor(g, userId, gx, gs),
+      // Who I pay / who pays me in this book (same simplified plan as the book screen).
+      withMe: simplifyDebts(computeBalances(g.members.map((m) => m.userId), gx, gs))
+        .filter((d) => d.fromUserId === userId || d.toUserId === userId)
+        .map((d) => ({
+          user: userCard(users, d.fromUserId === userId ? d.toUserId : d.fromUserId),
+          amount: d.amount,
+          iPay: d.fromUserId === userId,
+        })),
     };
   });
 };
