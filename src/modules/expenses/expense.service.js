@@ -126,6 +126,14 @@ const formatSettlement = (s, users) => ({
 });
 
 /** Totals per category vs. budgets; status: ok | warning (>= 80%) | over. */
+/** True when [date] is in the current calendar month (India time, where the users are). */
+const isThisMonth = (date) => {
+  const ist = (d) => new Date(new Date(d).getTime() + 330 * 60 * 1000); // UTC+5:30
+  const a = ist(date);
+  const b = ist(Date.now());
+  return a.getUTCFullYear() === b.getUTCFullYear() && a.getUTCMonth() === b.getUTCMonth();
+};
+
 const budgetSummary = (group, budgets, expenses) => {
   const spentBy = new Map();
   let totalSpent = 0;
@@ -425,7 +433,8 @@ export const getGroupDetail = async (groupId, userId) => {
       to: userCard(users, d.toUserId),
       amount: d.amount,
     })),
-    budget: budgetSummary(group, budgets, expenses),
+    // The personal tracker's budget is monthly: count only this month's spending.
+    budget: budgetSummary(group, budgets, group.type === 'SOLO' ? expenses.filter((e) => isThisMonth(e.spentAt)) : expenses),
     summary: groupSummaryFor(group, userId, expenses, settlements),
   };
 };
