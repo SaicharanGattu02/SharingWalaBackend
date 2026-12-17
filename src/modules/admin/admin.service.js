@@ -1372,6 +1372,14 @@ export const getRideDetails = async (rideId) => {
       });
 
       if (!ride) throw new ApiError(404, 'Ride not found');
+
+      // Stored averageRating can be a stale 5.00 default: send the real average
+      // of ratings this driver has received (0 = no ratings yet).
+      if (ride.driver?.userId) {
+        const agg = await prisma.rating.aggregate({ where: { toUserId: ride.driver.userId }, _avg: { rating: true }, _count: { rating: true } });
+        ride.driver.averageRating = agg._avg.rating != null ? Number(Number(agg._avg.rating).toFixed(1)) : 0;
+        ride.driver.ratingsCount = agg._count.rating;
+      }
       return ride;
     }
   );
