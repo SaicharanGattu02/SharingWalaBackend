@@ -139,7 +139,7 @@ const serializeBikerTrip = (trip, currentUserId = null) => {
     organizerId: trip.organizerId,
     organizerName: trip.organizer?.displayName || 'Biker',
     organizerAvatar: trip.organizer?.avatarUrl || DEFAULT_AVATAR,
-    organizerRating: Number(trip.organizer?.driverProfile?.averageRating || 4.8),
+    organizerRating: Number(trip.organizer?.driverProfile?.averageRating ?? 0),
     isVerified:
       trip.organizer?.driverProfile?.verificationStatus === 'APPROVED' ||
       Boolean(trip.organizer?.phoneVerifiedAt),

@@ -7,6 +7,7 @@ import { sendRideNotificationPush } from '../../config/firebase.js';
 import { toAbsoluteUrl, getServerBaseUrl } from '../../utils/urlHelper.js';
 import { createNotification } from '../notification/notification.service.js';
 import { getLiveTripState } from '../rider/trip.socket.js';
+import { scoreRouteMatch } from './routeMatch.js';
 import { resolveRideRouteData, ensureRideRoadRoute, selectLiveTripStops, geocodePlaceName, haversineDistanceKm } from '../../utils/polyline.js';
 import {
   generateUniqueUsername,
@@ -133,8 +134,14 @@ const defaultMockRides = [
 /**
  * Format database user into Flutter UserProfile model
  */
-const formatUserProfile = (user) => {
+const formatUserProfile = async (user) => {
   const driverProfile = user.driverProfile;
+  // Rating = average of all ratings this user has RECEIVED (as driver or as
+  // rider). No ratings yet -> 0, so the app can show "New" instead of a fake 5.0.
+  const ratingAgg = await prisma.rating
+    .aggregate({ where: { toUserId: user.id }, _avg: { rating: true }, _count: { rating: true } })
+    .catch(() => null);
+  const receivedRating = ratingAgg?._avg?.rating != null ? Number(ratingAgg._avg.rating.toFixed(1)) : 0;
   const vehicles = (driverProfile?.vehicles || []).map((v) => ({
     id: v.id,
     name: v.model && v.model.trim().length > 0 ? `${v.make} ${v.model}`.trim() : v.make,
@@ -198,7 +205,8 @@ const formatUserProfile = (user) => {
     role: activeRole,
     identityVerified: user.phoneVerifiedAt !== null,
     driverVerified: driverProfile?.verificationStatus === 'APPROVED',
-    rating: driverProfile ? Number(driverProfile.averageRating) : 5.0,
+    rating: receivedRating,
+    ratingsCount: ratingAgg?._count?.rating ?? 0,
     totalRidesCompleted: driverProfile?.totalRidesOffered || user.bookingsAsPassenger?.length || 0,
     vehicles,
     trustedContacts,
@@ -301,7 +309,7 @@ export const formatRideForFlutter = (ride) => {
     driverId: driver?.userId || user?.id || driver?.id || ride.driverId,
     driverName: user?.displayName || 'Driver',
     driverAvatar: user?.avatarUrl || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80',
-    rating: driver ? Number(driver.averageRating) : 4.9,
+    rating: driver ? Number(driver.averageRating) : 0,
     totalRides: driver?.totalRidesOffered || 10,
     isVerified: driver?.verificationStatus === 'APPROVED',
     routeMatchPercentage: 95,
@@ -653,6 +661,7 @@ export const searchUserRides = async (query = {}, currentUserId = null) => {
     q,
     date,
     seatsNeeded,
+    resolvePlaces,
   } = query;
 
   const effectiveOrigin = String(origin || pickup || pickupArea || pickupPoint || '').trim();
@@ -661,12 +670,26 @@ export const searchUserRides = async (query = {}, currentUserId = null) => {
   const keyword = String(search || q || '').trim();
   const seatsNeededNum = Math.max(1, parseInt(seatsNeeded, 10) || 1);
 
-  const pLat = Number(originLat ?? pickupLat ?? lat);
-  const pLng = Number(originLng ?? pickupLng ?? lng);
-  const dLat = Number(destLat ?? dropoffLat);
-  const dLng = Number(destLng ?? dropoffLng);
-  const hasPickupCoords = Number.isFinite(pLat) && Number.isFinite(pLng) && (pLat !== 0 || pLng !== 0);
-  const hasDropCoords = Number.isFinite(dLat) && Number.isFinite(dLng) && (dLat !== 0 || dLng !== 0);
+  let pLat = Number(originLat ?? pickupLat ?? lat);
+  let pLng = Number(originLng ?? pickupLng ?? lng);
+  let dLat = Number(destLat ?? dropoffLat);
+  let dLng = Number(destLng ?? dropoffLng);
+  let hasPickupCoords = Number.isFinite(pLat) && Number.isFinite(pLng) && (pLat !== 0 || pLng !== 0);
+  let hasDropCoords = Number.isFinite(dLat) && Number.isFinite(dLng) && (dLat !== 0 || dLng !== 0);
+
+  // The app sends resolvePlaces=true when the user CHOSE a place (picker, map,
+  // Search button) but has no coordinates for it. Look the place up so route
+  // matching works on geometry: rides passing through the place mid-route
+  // match, not only rides whose start/stop name happens to contain the text.
+  // Never done for half-typed text. If lookup fails we fall back to name match.
+  if (resolvePlaces === true || resolvePlaces === 'true') {
+    const [pg, dg] = await Promise.all([
+      !hasPickupCoords && effectiveOrigin ? geocodePlaceName(effectiveOrigin).catch(() => null) : null,
+      !hasDropCoords && effectiveDestination ? geocodePlaceName(effectiveDestination).catch(() => null) : null,
+    ]);
+    if (pg) { pLat = pg.latitude; pLng = pg.longitude; hasPickupCoords = true; }
+    if (dg) { dLat = dg.latitude; dLng = dg.longitude; hasDropCoords = true; }
+  }
   const maxRadiusKm = Number.isFinite(Number(radiusKm)) && Number(radiusKm) > 0 ? Number(radiusKm) : 12;
 
   const startOfToday = new Date();
@@ -734,11 +757,14 @@ export const searchUserRides = async (query = {}, currentUserId = null) => {
 
   const andConditions = [];
 
-  if (effectiveOrigin) {
+  // With map coordinates, matching is done on the route geometry below (a ride
+  // that drives PAST your pickup counts even if the name is different), so the
+  // name filter is only used when that side has no coordinates.
+  if (effectiveOrigin && !hasPickupCoords) {
     andConditions.push({ OR: buildLocationOrConditions(effectiveOrigin, ['start', 'stops']) });
   }
 
-  if (effectiveDestination) {
+  if (effectiveDestination && !hasDropCoords) {
     andConditions.push({ OR: buildLocationOrConditions(effectiveDestination, ['end', 'stops']) });
   }
 
@@ -784,6 +810,7 @@ export const searchUserRides = async (query = {}, currentUserId = null) => {
     vehicle: { select: { vehicleType: true, make: true, model: true, registrationNumber: true, color: true } },
     pricing: true,
     stops: { orderBy: { sequence: 'asc' } },
+    route: { select: { encodedPolyline: true } },
     bookings: {
       where: { passengerId: currentUserId || '__anonymous__' },
       select: {
@@ -791,6 +818,14 @@ export const searchUserRides = async (query = {}, currentUserId = null) => {
         passengerNotes: true, requestedAt: true, createdAt: true,
       },
     },
+  };
+
+  const matchQuery = {
+    origin: effectiveOrigin,
+    destination: effectiveDestination,
+    pickup: hasPickupCoords ? { lat: pLat, lng: pLng } : null,
+    drop: hasDropCoords ? { lat: dLat, lng: dLng } : null,
+    radiusKm: maxRadiusKm,
   };
 
   // Recurring routes do not depend on the main query: start it now.
@@ -809,11 +844,11 @@ export const searchUserRides = async (query = {}, currentUserId = null) => {
       recurringWhere.driver = { verificationStatus: 'APPROVED' };
     }
     const recAnd = [];
-    if (effectiveOrigin) {
+    if (effectiveOrigin && !hasPickupCoords) {
       const origClean = cleanLoc(effectiveOrigin);
       if (origClean) recAnd.push({ startLocationName: { contains: origClean } });
     }
-    if (effectiveDestination) {
+    if (effectiveDestination && !hasDropCoords) {
       const destClean = cleanLoc(effectiveDestination);
       if (destClean) recAnd.push({ endLocationName: { contains: destClean } });
     }
@@ -853,7 +888,7 @@ export const searchUserRides = async (query = {}, currentUserId = null) => {
         },
         vehicle: { select: { vehicleType: true, make: true, model: true, registrationNumber: true, color: true } },
       },
-      take: 20,
+      take: hasPickupCoords || hasDropCoords ? 60 : 20,
     });
 
     dbRecurringRides = recRides.map((rec) => {
@@ -875,10 +910,10 @@ export const searchUserRides = async (query = {}, currentUserId = null) => {
         driverId: driver?.userId || user?.id || rec.driverId,
         driverName: user?.displayName || 'Driver',
         driverAvatar: user?.avatarUrl || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80',
-        rating: driver ? Number(driver.averageRating) : 4.9,
+        rating: driver ? Number(driver.averageRating) : 0,
         totalRides: driver?.totalRidesOffered || 15,
         isVerified: driver?.verificationStatus === 'APPROVED',
-        routeMatchPercentage: 94,
+        routeMatchPercentage: scoreRouteMatch(rec, matchQuery).percent ?? 100,
         origin: rec.startLocationName,
         destination: rec.endLocationName,
         departureTime: rec.departureTime || '08:30 AM',
@@ -916,7 +951,8 @@ export const searchUserRides = async (query = {}, currentUserId = null) => {
     where: whereClause,
     include: rideSearchInclude,
     orderBy: { departureAt: 'asc' },
-    take: 40,
+    // Geometry matching filters in code, so fetch a wider candidate set.
+    take: hasPickupCoords || hasDropCoords ? 150 : 40,
   });
 
   // If strict AND location matching returned no rides, perform relaxed search (pickup OR drop OR area OR nearby coords)
@@ -992,66 +1028,36 @@ export const searchUserRides = async (query = {}, currentUserId = null) => {
     return !isNaN(depTime) && depTime >= nowMs;
   });
 
-  // Score rides for area/pickup/drop relevance (text + stops + coordinate proximity)
-  const computeRideMatchScore = (r) => {
-    let score = 0;
-    const startLower = (r.startLocationName || '').toLowerCase();
-    const endLower = (r.endLocationName || '').toLowerCase();
-    const stopNames = (r.stops || []).map((s) => (s.name || '').toLowerCase());
-    const driverLower = (r.driver?.user?.displayName || '').toLowerCase();
-    const notesLower = (r.notes || '').toLowerCase();
-
-    const matchesAny = (term, target) => {
-      const clean = cleanLoc(term).toLowerCase();
-      return (clean && target.includes(clean)) || target.includes(term.toLowerCase());
-    };
-
-    if (effectiveOrigin) {
-      if (matchesAny(effectiveOrigin, startLower)) score += 45;
-      else if (stopNames.some((n) => matchesAny(effectiveOrigin, n))) score += 32;
-      else if (matchesAny(effectiveOrigin, endLower)) score += 15;
-    }
-    if (effectiveDestination) {
-      if (matchesAny(effectiveDestination, endLower)) score += 45;
-      else if (stopNames.some((n) => matchesAny(effectiveDestination, n))) score += 32;
-      else if (matchesAny(effectiveDestination, startLower)) score += 15;
-    }
-    if (effectiveArea) {
-      if (matchesAny(effectiveArea, startLower) || matchesAny(effectiveArea, endLower)) score += 40;
-      else if (stopNames.some((n) => matchesAny(effectiveArea, n))) score += 30;
-    }
-    if (keyword) {
-      if (matchesAny(keyword, startLower) || matchesAny(keyword, endLower)) score += 35;
-      else if (stopNames.some((n) => matchesAny(keyword, n))) score += 28;
-      else if (matchesAny(keyword, driverLower) || matchesAny(keyword, notesLower)) score += 25;
-    }
-
-    const coordPoints = [
-      { lat: Number(r.startLat), lng: Number(r.startLng) },
-      { lat: Number(r.endLat), lng: Number(r.endLng) },
-      ...(r.stops || []).map((s) => ({ lat: Number(s.latitude), lng: Number(s.longitude) })),
-    ].filter((pt) => Number.isFinite(pt.lat) && Number.isFinite(pt.lng) && (pt.lat !== 0 || pt.lng !== 0));
-
-    if (hasPickupCoords && coordPoints.length > 0) {
-      const minDist = Math.min(...coordPoints.map((pt) => haversineDistanceKm(pLat, pLng, pt.lat, pt.lng)));
-      if (minDist <= maxRadiusKm) score += Math.max(10, Math.round(40 - minDist * 2.5));
-    }
-    if (hasDropCoords && coordPoints.length > 0) {
-      const minDist = Math.min(...coordPoints.map((pt) => haversineDistanceKm(dLat, dLng, pt.lat, pt.lng)));
-      if (minDist <= maxRadiusKm) score += Math.max(10, Math.round(40 - minDist * 2.5));
-    }
-
-    return score;
-  };
-
-  futureRides.sort((a, b) => computeRideMatchScore(b) - computeRideMatchScore(a));
-
+  // Route match: how well each ride's route covers pickup -> drop (see routeMatch.js).
+  const scored = futureRides.map((r) => ({ r, m: scoreRouteMatch(r, matchQuery) }));
   const dbRecurringRides = await recurringPromise;
 
-  const combinedRides = [
-    ...futureRides.map((r) => redactRideForViewer(enrichRideWithUserBooking(formatRideForFlutter(r), r.bookings, currentUserId), r, currentUserId)),
-    ...dbRecurringRides,
+  let combinedRides = [
+    ...scored.map(({ r, m }) => {
+      const formatted = redactRideForViewer(enrichRideWithUserBooking(formatRideForFlutter(r), r.bookings, currentUserId), r, currentUserId);
+      formatted.routeMatchPercentage = m.percent ?? 100;
+      if (m.pickupKm != null) formatted.pickupDistanceKm = m.pickupKm;
+      if (m.dropKm != null) formatted.dropDistanceKm = m.dropKm;
+      formatted.isReverseDirection = m.reverse;
+      formatted._departMs = new Date(r.departureAt).getTime();
+      return formatted;
+    }),
+    ...dbRecurringRides.map((x) => ({ ...x, _departMs: Number.MAX_SAFE_INTEGER })),
   ];
+
+  // When the user searched a pickup or drop, only show rides that really serve
+  // it (>= 25% match). Unrelated rides would just confuse; the app shows its
+  // empty state instead. With no pickup/drop, everything stays (sorted by time).
+  const MIN_MATCH = 25;
+  const searchedRoute = Boolean(effectiveOrigin || effectiveDestination || hasPickupCoords || hasDropCoords);
+  if (searchedRoute) {
+    combinedRides = combinedRides.filter((x) => x.routeMatchPercentage >= MIN_MATCH);
+  }
+
+  // Best match first; equal matches -> earliest departure first.
+  combinedRides.sort((x, y) =>
+    (y.routeMatchPercentage - x.routeMatchPercentage) || (x._departMs - y._departMs));
+  for (const x of combinedRides) delete x._departMs;
 
   // Deduplicate rides: Ensure no commuter sees duplicate ride offers
   const seenRideIds = new Set();

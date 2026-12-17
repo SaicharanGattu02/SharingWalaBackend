@@ -158,7 +158,7 @@ export const getRiderStatus = async (userId) => {
     return {
       isDriver: false,
       verificationStatus: 'NOT_APPLIED',
-      rating: 5.0,
+      rating: 0,
       totalRidesOffered: 0,
       vehicles: [],
     };
@@ -1254,6 +1254,19 @@ export const getOfferedRidePassengers = async (userId, rideId) => {
   }
   const uniqueBookings = Array.from(latestBookingsMap.values());
 
+  // Real ratings each passenger has received (one grouped query, not one per row).
+  const passengerRatingMap = new Map();
+  try {
+    const grouped = await prisma.rating.groupBy({
+      by: ['toUserId'],
+      where: { toUserId: { in: uniqueBookings.map((b) => b.passengerId) } },
+      _avg: { rating: true },
+    });
+    for (const g of grouped) {
+      if (g._avg.rating != null) passengerRatingMap.set(g.toUserId, Number(g._avg.rating.toFixed(1)));
+    }
+  } catch {}
+
   const allMapped = uniqueBookings.map((b) => {
     const isAccepted = b.status === 'ACCEPTED';
     const isPending = b.status === 'PENDING';
@@ -1305,7 +1318,7 @@ export const getOfferedRidePassengers = async (userId, rideId) => {
       rawStatus: b.status.toLowerCase(),
       isPending,
       isConfirmed: isAccepted || isOnboard || isCompleted,
-      rating: 4.9,
+      rating: passengerRatingMap.get(b.passengerId) ?? 0,
       pickupLocation: b.pickupStop?.name || cleanNotes || `${ride.startLocationName} Point`,
       dropLocation: b.dropoffStop?.name || ride.endLocationName,
       pickupPoint: b.pickupStop?.name || cleanNotes || `${ride.startLocationName} Point`,

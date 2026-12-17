@@ -453,7 +453,7 @@ model DriverProfile {
   rejectedReason     String?            @map("rejected_reason")
   totalRidesOffered  Int                @default(0) @map("total_rides_offered")
   totalKmShared      Decimal            @default(0.00) @map("total_km_shared") @db.Decimal(10, 2)
-  averageRating      Decimal            @default(5.00) @map("average_rating") @db.Decimal(3, 2)
+  averageRating      Decimal            @default(0.00) @map("average_rating") @db.Decimal(3, 2)
   createdAt          DateTime           @default(now()) @map("created_at")
   updatedAt          DateTime           @updatedAt @map("updated_at")
 
