@@ -1585,3 +1585,148 @@ model FestivalTheme {
   config Json
   updatedAt DateTime @updatedAt
 }
+
+// ------------------------------------------------------------------------------
+// EXPENSES: split bills, balances, settle-up, budgets & spending insights
+// ------------------------------------------------------------------------------
+// One "expense book" (ExpenseGroup) per group of people. A SOLO book is a
+// user's personal spending tracker (one member). Trip books link to a trip by
+// (type, linkId). User ids are stored without FK relations on purpose, so the
+// User model needs no back-relations.
+
+enum ExpenseGroupType {
+  SOLO
+  CUSTOM
+  STRANGER_TRIP
+  BIKER_TRIP
+  MEETUP
+  RIDE
+}
+
+enum ExpenseSplitType {
+  EQUAL
+  EXACT
+  PERCENT
+  SHARES
+}
+
+model ExpenseGroup {
+  id          String             @id @default(cuid())
+  name        String             @db.VarChar(80)
+  emoji       String?            @db.VarChar(16)
+  type        ExpenseGroupType   @default(CUSTOM)
+  linkId      String?            @map("link_id") @db.VarChar(64)
+  currency    String             @default("INR") @db.VarChar(8)
+  joinCode    String             @unique @map("join_code") @db.VarChar(12)
+  createdById String             @map("created_by_id")
+  totalBudget Decimal?           @map("total_budget") @db.Decimal(12, 2)
+  isArchived  Boolean            @default(false) @map("is_archived")
+  createdAt   DateTime           @default(now()) @map("created_at")
+  updatedAt   DateTime           @updatedAt @map("updated_at")
+
+  members     ExpenseGroupMember[]
+  expenses    Expense[]
+  settlements ExpenseSettlement[]
+  budgets     ExpenseBudget[]
+  categories  ExpenseCategory[]
+
+  @@index([createdById, type])
+  @@index([type, linkId])
+  @@map("expense_groups")
+}
+
+model ExpenseGroupMember {
+  id       String       @id @default(cuid())
+  groupId  String       @map("group_id")
+  userId   String       @map("user_id")
+  role     String       @default("MEMBER") @db.VarChar(16) // OWNER | MEMBER
+  isActive Boolean      @default(true) @map("is_active")
+  joinedAt DateTime     @default(now()) @map("joined_at")
+
+  group    ExpenseGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, userId])
+  @@index([userId, isActive])
+  @@map("expense_group_members")
+}
+
+// Custom categories of one book (defaults live in code, see expense.categories.js).
+model ExpenseCategory {
+  id          String       @id @default(cuid())
+  groupId     String       @map("group_id")
+  name        String       @db.VarChar(40)
+  icon        String       @default("label") @db.VarChar(40)
+  color       String       @default("#64748B") @db.VarChar(9)
+  createdById String       @map("created_by_id")
+  createdAt   DateTime     @default(now()) @map("created_at")
+
+  group       ExpenseGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, name])
+  @@map("expense_categories")
+}
+
+model Expense {
+  id          String           @id @default(cuid())
+  groupId     String           @map("group_id")
+  title       String           @db.VarChar(120)
+  amount      Decimal          @db.Decimal(12, 2)
+  categoryKey String           @map("category_key") @db.VarChar(40)
+  paidById    String           @map("paid_by_id")
+  splitType   ExpenseSplitType @default(EQUAL) @map("split_type")
+  note        String?          @db.Text
+  spentAt     DateTime         @default(now()) @map("spent_at")
+  createdById String           @map("created_by_id")
+  createdAt   DateTime         @default(now()) @map("created_at")
+  updatedAt   DateTime         @updatedAt @map("updated_at")
+
+  group       ExpenseGroup     @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  shares      ExpenseShare[]
+
+  @@index([groupId, spentAt])
+  @@index([paidById])
+  @@map("expenses")
+}
+
+model ExpenseShare {
+  id        String   @id @default(cuid())
+  expenseId String   @map("expense_id")
+  userId    String   @map("user_id")
+  amount    Decimal  @db.Decimal(12, 2) // what this person owes for the expense
+  value     Decimal? @db.Decimal(12, 4) // raw input: exact amount, percent or shares
+
+  expense   Expense  @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+
+  @@unique([expenseId, userId])
+  @@index([userId])
+  @@map("expense_shares")
+}
+
+model ExpenseSettlement {
+  id          String       @id @default(cuid())
+  groupId     String       @map("group_id")
+  fromUserId  String       @map("from_user_id") // who paid back
+  toUserId    String       @map("to_user_id")   // who received
+  amount      Decimal      @db.Decimal(12, 2)
+  method      String       @default("CASH") @db.VarChar(16) // CASH | UPI | OTHER
+  note        String?      @db.VarChar(200)
+  createdById String       @map("created_by_id")
+  createdAt   DateTime     @default(now()) @map("created_at")
+
+  group       ExpenseGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@index([groupId, createdAt])
+  @@map("expense_settlements")
+}
+
+model ExpenseBudget {
+  id          String       @id @default(cuid())
+  groupId     String       @map("group_id")
+  categoryKey String       @map("category_key") @db.VarChar(40)
+  amount      Decimal      @db.Decimal(12, 2)
+
+  group       ExpenseGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, categoryKey])
+  @@map("expense_budgets")
+}

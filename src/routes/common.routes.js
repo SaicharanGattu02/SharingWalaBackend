@@ -12,6 +12,7 @@ import uploadRoutes from '../modules/upload/upload.routes.js';
 import { userSosRouter } from '../modules/sos/sos.routes.js';
 import notificationRoutes from '../modules/notification/notification.routes.js';
 import parkingRoutes from '../modules/parking/parking.routes.js';
+import expenseRoutes from '../modules/expenses/expense.routes.js';
 import walaAiRoutes from '../modules/wala_ai/wala_ai.routes.js';
 import mapsRoutes from '../modules/maps/maps.routes.js';
 
@@ -53,6 +54,9 @@ router.use('/communities', communityRoutes);
 
 // 🅿️ Vehicle Parking (List slots, search nearby, book & manage)
 router.use('/parking', parkingRoutes);
+
+// 💸 Expenses: split bills, settle up, budgets, spending insights, solo tracker
+router.use('/expenses', expenseRoutes);
 
 // 🤖 Wala AI Intelligent Assistant & Shortcuts
 router.use('/wala-ai', walaAiRoutes);
