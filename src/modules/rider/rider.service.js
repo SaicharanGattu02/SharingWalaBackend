@@ -169,6 +169,9 @@ export const getRiderStatus = async (userId) => {
     (d) => d.documentNumber === 'LIVE_CAMERA_SELFIE' || d.documentType === 'OTHER'
   );
 
+  // Real average of ratings received; 0 = no ratings yet (app shows "New").
+  const ratingAgg = await prisma.rating.aggregate({ where: { toUserId: userId }, _avg: { rating: true } });
+  const receivedRating = ratingAgg._avg.rating != null ? Number(Number(ratingAgg._avg.rating).toFixed(1)) : 0;
   const notApplied = isPlaceholderDriverProfile(profile);
   return {
     isDriver: true,
@@ -179,7 +182,7 @@ export const getRiderStatus = async (userId) => {
     rejectedReason: profile.rejectedReason,
     licenseFrontUrl: dlDoc?.fileUrl || null,
     selfieUrl: selfieDoc?.fileUrl || profile.user?.avatarUrl || null,
-    rating: Number(profile.averageRating),
+    rating: receivedRating,
     totalRidesOffered: profile.totalRidesOffered,
     vehicles: profile.vehicles.map((v) => ({
       id: v.id,

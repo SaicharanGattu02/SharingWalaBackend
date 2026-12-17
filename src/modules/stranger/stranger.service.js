@@ -887,7 +887,7 @@ export const formatStrangerTripForOffered = (t) => {
     driverName: t.hostName,
     driverAvatar: t.hostAvatar,
     driverPhone: '',
-    rating: Number(t.hostRating || 5.0),
+    rating: Number(t.hostRating || 0),
     totalRides: t.totalTrips || 1,
     isVerified: t.isVerified ?? true,
     routeMatchPercentage: 100,
