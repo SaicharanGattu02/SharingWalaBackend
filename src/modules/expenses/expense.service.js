@@ -701,3 +701,39 @@ export const getMyInsights = async (userId, { months = 6 } = {}) => {
       .sort((a, b) => b.amount - a.amount),
   };
 };
+
+/**
+ * People search for "add member": matches @username prefix or display name,
+ * or an exact 10-digit phone. Never returns phone numbers. Marks people who
+ * are already in the book.
+ */
+export const searchPeople = async (userId, { q, groupId }) => {
+  const raw = String(q || '').trim().replace(/^@/, '');
+  if (raw.length < 2) return [];
+  const digits = raw.replace(/\D/g, '');
+  const isPhone = digits.length >= 10 && digits.length === raw.replace(/[\s+-]/g, '').length;
+  const users = await prisma.user.findMany({
+    where: {
+      id: { not: userId },
+      status: 'ACTIVE',
+      OR: isPhone
+        ? [{ phone: digits.slice(-10) }, { phone: `+91${digits.slice(-10)}` }]
+        : [{ username: { startsWith: raw } }, { displayName: { contains: raw } }],
+    },
+    select: { id: true, username: true, displayName: true, avatarUrl: true },
+    orderBy: { displayName: 'asc' },
+    take: 12,
+  });
+  let memberIds = new Set();
+  if (groupId) {
+    const { memberIds: ids } = await requireMember(groupId, userId);
+    memberIds = new Set(ids);
+  }
+  return users.map((u) => ({
+    id: u.id,
+    name: u.displayName,
+    username: u.username,
+    avatarUrl: u.avatarUrl,
+    isMember: memberIds.has(u.id),
+  }));
+};

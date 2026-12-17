@@ -10,6 +10,7 @@ router.use(authenticate);
 
 router.get('/categories', c.defaultCategories);
 router.get('/solo', c.getSolo);
+router.get('/people', c.searchPeople);
 router.get('/insights/me', c.myInsights);
 
 router.get('/groups', c.listGroups);

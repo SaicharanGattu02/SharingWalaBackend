@@ -41,3 +41,6 @@ export const deleteCategory = asyncHandler(async (req, res) =>
 
 export const groupInsights = asyncHandler(async (req, res) => ok(res, await svc.getGroupInsights(req.user.id, req.params.id), 'Insights fetched'));
 export const myInsights = asyncHandler(async (req, res) => ok(res, await svc.getMyInsights(req.user.id, req.query), 'Insights fetched'));
+
+export const searchPeople = asyncHandler(async (req, res) =>
+  ok(res, await svc.searchPeople(req.user.id, { q: req.query.q, groupId: req.query.groupId }), 'People fetched'));
