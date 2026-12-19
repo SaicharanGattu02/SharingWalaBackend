@@ -7,6 +7,8 @@ import { authenticateAdmin, requireAdminPermission } from '../../middlewares/adm
 import { validate } from '../../middlewares/validate.middleware.js';
 import { createRateLimiter } from '../../middlewares/rateLimit.middleware.js';
 import * as adminController from './admin.controller.js';
+import * as homestayController from '../homestay/homestay.controller.js';
+import { adminListStaysSchema, adminSuspendSchema, listBookingsSchema as homestayBookingsQuerySchema } from '../homestay/homestay.validation.js';
 import {
   adminLoginSchema,
   adminVerifyOtpSchema,
@@ -479,6 +481,14 @@ router.get('/bikers/stats', adminController.getBikerStats);
 router.get('/bikers/trips', adminController.getBikerTrips);
 router.patch('/bikers/trips/:id/status', adminController.updateBikerTripStatus);
 router.delete('/bikers/trips/:id', adminController.deleteBikerTrip);
+
+// ==============================================================================
+// HOMELYSTAY MODERATION
+// ==============================================================================
+
+router.get('/homestays', validate(adminListStaysSchema), homestayController.adminListStays);
+router.patch('/homestays/:id/suspend', validate(adminSuspendSchema), homestayController.adminSetSuspended);
+router.get('/homestays/bookings', validate(homestayBookingsQuerySchema), homestayController.adminListBookings);
 
 // ==============================================================================
 // 15. PARKING SPACES & BOOKINGS MONITORING

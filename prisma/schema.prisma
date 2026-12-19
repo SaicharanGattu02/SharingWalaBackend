@@ -184,6 +184,7 @@ enum NotificationType {
   CHAT_MESSAGE
   PARKING_REMINDER
   PARKING_UPDATE
+  HOMESTAY_UPDATE
   WALLET_UPDATE
 }
 
@@ -296,56 +297,59 @@ enum MatchStatus {
 // ------------------------------------------------------------------------------
 
 model User {
-  id               String       @id @default(cuid())
-  uuid             String       @unique @default(uuid())
-  username         String       @unique
-  displayName      String       @map("display_name")
-  phone            String       @unique
-  email            String?      @unique
-  passwordHash     String       @map("password_hash")
-  avatarUrl        String?      @map("avatar_url")
-  gender           Gender       @default(PREFER_NOT_TO_SAY)
-  homeArea         String?      @map("home_area")
-  workArea         String?      @map("work_area")
-  preferredMode    String?      @default("both") @map("preferred_mode")
-  rolePreference   String?      @default("both") @map("role_preference")
-  womenOnlyPreference Boolean   @default(false) @map("women_only_preference")
-  activeRole       String?      @default("GUEST") @map("active_role")
-  isDriverMode     Boolean      @default(false) @map("is_driver_mode")
-  status           UserStatus   @default(ACTIVE)
-  emailVerifiedAt  DateTime?    @map("email_verified_at")
-  phoneVerifiedAt  DateTime?    @map("phone_verified_at")
-  lastLoginAt      DateTime?    @map("last_login_at")
-  createdAt        DateTime     @default(now()) @map("created_at")
-  updatedAt        DateTime     @updatedAt @map("updated_at")
-  deletedAt        DateTime?    @map("deleted_at")
+  id                  String     @id @default(cuid())
+  uuid                String     @unique @default(uuid())
+  username            String     @unique
+  displayName         String     @map("display_name")
+  phone               String     @unique
+  email               String?    @unique
+  passwordHash        String     @map("password_hash")
+  avatarUrl           String?    @map("avatar_url")
+  gender              Gender     @default(PREFER_NOT_TO_SAY)
+  homeArea            String?    @map("home_area")
+  workArea            String?    @map("work_area")
+  preferredMode       String?    @default("both") @map("preferred_mode")
+  rolePreference      String?    @default("both") @map("role_preference")
+  womenOnlyPreference Boolean    @default(false) @map("women_only_preference")
+  activeRole          String?    @default("GUEST") @map("active_role")
+  isDriverMode        Boolean    @default(false) @map("is_driver_mode")
+  status              UserStatus @default(ACTIVE)
+  emailVerifiedAt     DateTime?  @map("email_verified_at")
+  phoneVerifiedAt     DateTime?  @map("phone_verified_at")
+  lastLoginAt         DateTime?  @map("last_login_at")
+  createdAt           DateTime   @default(now()) @map("created_at")
+  updatedAt           DateTime   @updatedAt @map("updated_at")
+  deletedAt           DateTime?  @map("deleted_at")
 
   // Relationships
-  driverProfile     DriverProfile?
-  verifications     UserVerification[]
-  emergencyContacts EmergencyContact[]
-  devices           UserDevice[]
-  notifications     Notification[]
-  blocksInitiated   UserBlock[]        @relation("BlocksInitiated")
-  blocksReceived    UserBlock[]        @relation("BlocksReceived")
-  favoritesGiven    UserFavorite[]     @relation("FavoritesGiven")
-  favoritesReceived UserFavorite[]     @relation("FavoritesReceived")
+  driverProfile        DriverProfile?
+  verifications        UserVerification[]
+  emergencyContacts    EmergencyContact[]
+  devices              UserDevice[]
+  notifications        Notification[]
+  blocksInitiated      UserBlock[]               @relation("BlocksInitiated")
+  blocksReceived       UserBlock[]               @relation("BlocksReceived")
+  favoritesGiven       UserFavorite[]            @relation("FavoritesGiven")
+  favoritesReceived    UserFavorite[]            @relation("FavoritesReceived")
   communityMemberships CommunityMember[]
-  communitiesCreated   Community[]     @relation("CommunityCreator")
-  bookingsAsPassenger  Booking[]       @relation("PassengerBookings")
-  ratingsGiven      Rating[]           @relation("RatingsGiven")
-  ratingsReceived   Rating[]           @relation("RatingsReceived")
-  reportsFiled      RideReport[]       @relation("ReportsFiled")
-  reportsReceived   RideReport[]       @relation("ReportsReceived")
-  sharedTrips       SharedTrip[]
-  chatParticipations ConversationParticipant[]
-  chatMessages       ChatMessage[]
+  communitiesCreated   Community[]               @relation("CommunityCreator")
+  bookingsAsPassenger  Booking[]                 @relation("PassengerBookings")
+  ratingsGiven         Rating[]                  @relation("RatingsGiven")
+  ratingsReceived      Rating[]                  @relation("RatingsReceived")
+  reportsFiled         RideReport[]              @relation("ReportsFiled")
+  reportsReceived      RideReport[]              @relation("ReportsReceived")
+  sharedTrips          SharedTrip[]
+  chatParticipations   ConversationParticipant[]
+  chatMessages         ChatMessage[]
   socialJourneys       SocialJourney[]
-  bikerTripsOrganized  BikerTrip[]                @relation("BikerTripOrganizer")
+  bikerTripsOrganized  BikerTrip[]               @relation("BikerTripOrganizer")
   tripMemberships      TripMember[]
-  parkingSlots         ParkingSlot[]              @relation("ParkingOwnerSlots")
-  parkingBookings      ParkingBooking[]           @relation("ParkingUserBookings")
+  parkingSlots         ParkingSlot[]             @relation("ParkingOwnerSlots")
+  parkingBookings      ParkingBooking[]          @relation("ParkingUserBookings")
   parkingKyc           ParkingKyc?
+  homeStays            HomeStay[]                @relation("HomeStayHost")
+  homeStayBookings     HomeStayBooking[]         @relation("HomeStayGuestBookings")
+  homeStayReviews      HomeStayReview[]          @relation("HomeStayReviewer")
   walaAiSessions       WalaAiSession[]
   walaAiMessages       WalaAiMessage[]
   recentPlaceSearches  RecentPlaceSearch[]
@@ -360,17 +364,17 @@ model User {
 }
 
 model UserVerification {
-  id              String             @id @default(cuid())
-  userId          String             @map("user_id")
-  verificationType String            @map("verification_type")
-  status          VerificationStatus @default(PENDING)
-  documentUrl     String?            @map("document_url")
-  verifiedAt      DateTime?          @map("verified_at")
-  rejectionReason String?            @map("rejection_reason")
-  createdAt       DateTime           @default(now()) @map("created_at")
-  updatedAt       DateTime           @updatedAt @map("updated_at")
+  id               String             @id @default(cuid())
+  userId           String             @map("user_id")
+  verificationType String             @map("verification_type")
+  status           VerificationStatus @default(PENDING)
+  documentUrl      String?            @map("document_url")
+  verifiedAt       DateTime?          @map("verified_at")
+  rejectionReason  String?            @map("rejection_reason")
+  createdAt        DateTime           @default(now()) @map("created_at")
+  updatedAt        DateTime           @updatedAt @map("updated_at")
 
-  user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, status])
   @@map("user_verifications")
@@ -386,7 +390,7 @@ model EmergencyContact {
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 
-  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@map("emergency_contacts")
@@ -402,7 +406,7 @@ model UserDevice {
   createdAt    DateTime   @default(now()) @map("created_at")
   updatedAt    DateTime   @updatedAt @map("updated_at")
 
-  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@index([userId, appVersion, lastActiveAt]) // per-request device-session check in auth middleware
@@ -416,8 +420,8 @@ model UserBlock {
   reason        String?
   createdAt     DateTime @default(now()) @map("created_at")
 
-  user          User     @relation("BlocksInitiated", fields: [userId], references: [id], onDelete: Cascade)
-  blockedUser   User     @relation("BlocksReceived", fields: [blockedUserId], references: [id], onDelete: Cascade)
+  user        User @relation("BlocksInitiated", fields: [userId], references: [id], onDelete: Cascade)
+  blockedUser User @relation("BlocksReceived", fields: [blockedUserId], references: [id], onDelete: Cascade)
 
   @@unique([userId, blockedUserId])
   @@index([blockedUserId])
@@ -430,8 +434,8 @@ model UserFavorite {
   favoriteUserId String   @map("favorite_user_id")
   createdAt      DateTime @default(now()) @map("created_at")
 
-  user           User     @relation("FavoritesGiven", fields: [userId], references: [id], onDelete: Cascade)
-  favoriteUser   User     @relation("FavoritesReceived", fields: [favoriteUserId], references: [id], onDelete: Cascade)
+  user         User @relation("FavoritesGiven", fields: [userId], references: [id], onDelete: Cascade)
+  favoriteUser User @relation("FavoritesReceived", fields: [favoriteUserId], references: [id], onDelete: Cascade)
 
   @@unique([userId, favoriteUserId])
   @@index([favoriteUserId])
@@ -458,11 +462,11 @@ model DriverProfile {
   updatedAt          DateTime           @updatedAt @map("updated_at")
 
   // Relationships
-  user               User               @relation(fields: [userId], references: [id], onDelete: Cascade)
-  documents          DriverDocument[]
-  vehicles           Vehicle[]
-  recurringRides     RecurringRide[]
-  rides              Ride[]
+  user           User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  documents      DriverDocument[]
+  vehicles       Vehicle[]
+  recurringRides RecurringRide[]
+  rides          Ride[]
 
   @@index([verificationStatus])
   @@map("driver_profiles")
@@ -473,7 +477,7 @@ model DriverDocument {
   driverId       String             @map("driver_id")
   documentType   DocumentType       @map("document_type")
   documentNumber String?            @map("document_number")
-  fileUrl        String             @db.LongText @map("file_url")
+  fileUrl        String             @map("file_url") @db.LongText
   status         VerificationStatus @default(PENDING)
   expiryDate     DateTime?          @map("expiry_date")
   verifiedAt     DateTime?          @map("verified_at")
@@ -481,7 +485,7 @@ model DriverDocument {
   createdAt      DateTime           @default(now()) @map("created_at")
   updatedAt      DateTime           @updatedAt @map("updated_at")
 
-  driver         DriverProfile      @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  driver DriverProfile @relation(fields: [driverId], references: [id], onDelete: Cascade)
 
   @@index([driverId, status])
   @@map("driver_documents")
@@ -509,11 +513,11 @@ model Vehicle {
   deletedAt          DateTime?          @map("deleted_at")
 
   // Relationships
-  driver             DriverProfile      @relation(fields: [driverId], references: [id], onDelete: Cascade)
-  insurances         VehicleInsurance[]
-  verifications      VehicleVerification[]
-  rides              Ride[]
-  recurringRides     RecurringRide[]
+  driver         DriverProfile         @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  insurances     VehicleInsurance[]
+  verifications  VehicleVerification[]
+  rides          Ride[]
+  recurringRides RecurringRide[]
 
   @@index([driverId, status])
   @@index([vehicleType])
@@ -534,25 +538,25 @@ model VehicleInsurance {
   createdAt          DateTime           @default(now()) @map("created_at")
   updatedAt          DateTime           @updatedAt @map("updated_at")
 
-  vehicle            Vehicle            @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
 
   @@index([vehicleId, validUntil])
   @@map("vehicle_insurances")
 }
 
 model VehicleVerification {
-  id             String             @id @default(cuid())
-  vehicleId      String             @map("vehicle_id")
-  documentType   DocumentType       @map("document_type")
-  documentUrl    String             @map("document_url")
-  status         VerificationStatus @default(PENDING)
-  verifiedBy     String?            @map("verified_by")
-  verifiedAt     DateTime?          @map("verified_at")
-  rejectionReason String?           @map("rejection_reason")
-  createdAt      DateTime           @default(now()) @map("created_at")
-  updatedAt      DateTime           @updatedAt @map("updated_at")
+  id              String             @id @default(cuid())
+  vehicleId       String             @map("vehicle_id")
+  documentType    DocumentType       @map("document_type")
+  documentUrl     String             @map("document_url")
+  status          VerificationStatus @default(PENDING)
+  verifiedBy      String?            @map("verified_by")
+  verifiedAt      DateTime?          @map("verified_at")
+  rejectionReason String?            @map("rejection_reason")
+  createdAt       DateTime           @default(now()) @map("created_at")
+  updatedAt       DateTime           @updatedAt @map("updated_at")
 
-  vehicle        Vehicle            @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
 
   @@index([vehicleId, status])
   @@map("vehicle_verifications")
@@ -563,22 +567,22 @@ model VehicleVerification {
 // ------------------------------------------------------------------------------
 
 model Community {
-  id                String            @id @default(cuid())
-  uuid              String            @unique @default(uuid())
+  id                String        @id @default(cuid())
+  uuid              String        @unique @default(uuid())
   name              String
   type              CommunityType
-  description       String?           @db.Text
-  logoUrl           String?           @map("logo_url")
-  domainRestriction String?           @map("domain_restriction")
-  isActive          Boolean           @default(true) @map("is_active")
-  createdBy         String?           @map("created_by")
-  createdAt         DateTime          @default(now()) @map("created_at")
-  updatedAt         DateTime          @updatedAt @map("updated_at")
-  deletedAt         DateTime?         @map("deleted_at")
+  description       String?       @db.Text
+  logoUrl           String?       @map("logo_url")
+  domainRestriction String?       @map("domain_restriction")
+  isActive          Boolean       @default(true) @map("is_active")
+  createdBy         String?       @map("created_by")
+  createdAt         DateTime      @default(now()) @map("created_at")
+  updatedAt         DateTime      @updatedAt @map("updated_at")
+  deletedAt         DateTime?     @map("deleted_at")
 
-  creator           User?             @relation("CommunityCreator", fields: [createdBy], references: [id], onDelete: SetNull)
-  members           CommunityMember[]
-  conversations     Conversation[]
+  creator       User?             @relation("CommunityCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+  members       CommunityMember[]
+  conversations Conversation[]
 
   @@index([type, isActive])
   @@map("communities")
@@ -594,8 +598,8 @@ model CommunityMember {
   createdAt   DateTime            @default(now()) @map("created_at")
   updatedAt   DateTime            @updatedAt @map("updated_at")
 
-  community   Community           @relation(fields: [communityId], references: [id], onDelete: Cascade)
-  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  community Community @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([communityId, userId])
   @@index([userId])
@@ -607,71 +611,71 @@ model CommunityMember {
 // ------------------------------------------------------------------------------
 
 model RecurringRide {
-  id                String        @id @default(cuid())
-  driverId          String        @map("driver_id")
-  vehicleId         String        @map("vehicle_id")
-  startLocationName String        @map("start_location_name")
-  startLat          Decimal       @map("start_lat") @db.Decimal(10, 7)
-  startLng          Decimal       @map("start_lng") @db.Decimal(10, 7)
-  endLocationName   String        @map("end_location_name")
-  endLat            Decimal       @map("end_lat") @db.Decimal(10, 7)
-  endLng            Decimal       @map("end_lng") @db.Decimal(10, 7)
-  departureTime     String        @map("departure_time") // HH:MM format
-  returnTime        String?       @map("return_time")
-  startDate         DateTime      @map("start_date")
-  endDate           DateTime      @map("end_date")
-  daysOfWeek        String        @map("days_of_week") // JSON string e.g. ["MON","TUE","WED","THU","FRI"]
-  totalSeats        Int           @map("total_seats")
-  isActive          Boolean       @default(true) @map("is_active")
-  createdAt         DateTime      @default(now()) @map("created_at")
-  updatedAt         DateTime      @updatedAt @map("updated_at")
+  id                String   @id @default(cuid())
+  driverId          String   @map("driver_id")
+  vehicleId         String   @map("vehicle_id")
+  startLocationName String   @map("start_location_name")
+  startLat          Decimal  @map("start_lat") @db.Decimal(10, 7)
+  startLng          Decimal  @map("start_lng") @db.Decimal(10, 7)
+  endLocationName   String   @map("end_location_name")
+  endLat            Decimal  @map("end_lat") @db.Decimal(10, 7)
+  endLng            Decimal  @map("end_lng") @db.Decimal(10, 7)
+  departureTime     String   @map("departure_time") // HH:MM format
+  returnTime        String?  @map("return_time")
+  startDate         DateTime @map("start_date")
+  endDate           DateTime @map("end_date")
+  daysOfWeek        String   @map("days_of_week") // JSON string e.g. ["MON","TUE","WED","THU","FRI"]
+  totalSeats        Int      @map("total_seats")
+  isActive          Boolean  @default(true) @map("is_active")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
 
-  driver            DriverProfile @relation(fields: [driverId], references: [id], onDelete: Cascade)
-  vehicle           Vehicle       @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
-  ridesGenerated    Ride[]
+  driver         DriverProfile @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  vehicle        Vehicle       @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  ridesGenerated Ride[]
 
   @@index([driverId, isActive])
   @@map("recurring_rides")
 }
 
 model Ride {
-  id                 String         @id @default(cuid())
-  uuid               String         @unique @default(uuid())
-  driverId           String         @map("driver_id")
-  vehicleId          String         @map("vehicle_id")
-  recurringRideId    String?        @map("recurring_ride_id")
-  rideType           RideType       @default(DAILY_COMMUTE) @map("ride_type")
-  departureAt        DateTime       @map("departure_at")
-  estimatedArrivalAt DateTime       @map("estimated_arrival_at")
-  totalSeats         Int            @map("total_seats")
-  availableSeats     Int            @map("available_seats")
-  startLocationName  String         @map("start_location_name")
-  startLat           Decimal        @map("start_lat") @db.Decimal(10, 7)
-  startLng           Decimal        @map("start_lng") @db.Decimal(10, 7)
-  endLocationName    String         @map("end_location_name")
-  endLat             Decimal        @map("end_lat") @db.Decimal(10, 7)
-  endLng             Decimal        @map("end_lng") @db.Decimal(10, 7)
-  status             RideStatus     @default(PUBLISHED)
-  womenOnly          Boolean        @default(false) @map("women_only")
-  autoAccept         Boolean        @default(false) @map("auto_accept")
-  notes              String?        @db.Text
-  cancelledAt        DateTime?      @map("cancelled_at")
-  cancellationReason String?        @map("cancellation_reason")
-  createdAt          DateTime       @default(now()) @map("created_at")
-  updatedAt          DateTime       @updatedAt @map("updated_at")
+  id                 String     @id @default(cuid())
+  uuid               String     @unique @default(uuid())
+  driverId           String     @map("driver_id")
+  vehicleId          String     @map("vehicle_id")
+  recurringRideId    String?    @map("recurring_ride_id")
+  rideType           RideType   @default(DAILY_COMMUTE) @map("ride_type")
+  departureAt        DateTime   @map("departure_at")
+  estimatedArrivalAt DateTime   @map("estimated_arrival_at")
+  totalSeats         Int        @map("total_seats")
+  availableSeats     Int        @map("available_seats")
+  startLocationName  String     @map("start_location_name")
+  startLat           Decimal    @map("start_lat") @db.Decimal(10, 7)
+  startLng           Decimal    @map("start_lng") @db.Decimal(10, 7)
+  endLocationName    String     @map("end_location_name")
+  endLat             Decimal    @map("end_lat") @db.Decimal(10, 7)
+  endLng             Decimal    @map("end_lng") @db.Decimal(10, 7)
+  status             RideStatus @default(PUBLISHED)
+  womenOnly          Boolean    @default(false) @map("women_only")
+  autoAccept         Boolean    @default(false) @map("auto_accept")
+  notes              String?    @db.Text
+  cancelledAt        DateTime?  @map("cancelled_at")
+  cancellationReason String?    @map("cancellation_reason")
+  createdAt          DateTime   @default(now()) @map("created_at")
+  updatedAt          DateTime   @updatedAt @map("updated_at")
 
   // Relationships
-  driver             DriverProfile  @relation(fields: [driverId], references: [id], onDelete: Cascade)
-  vehicle            Vehicle        @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
-  recurringRide      RecurringRide? @relation(fields: [recurringRideId], references: [id], onDelete: SetNull)
-  route              RideRoute?
-  stops              RideStop[]
-  pricing            RidePricing?
-  bookings           Booking[]
-  ratings            Rating[]
-  reports            RideReport[]
-  sharedTrips        SharedTrip[]
-  conversation       Conversation?
+  driver        DriverProfile  @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  vehicle       Vehicle        @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  recurringRide RecurringRide? @relation(fields: [recurringRideId], references: [id], onDelete: SetNull)
+  route         RideRoute?
+  stops         RideStop[]
+  pricing       RidePricing?
+  bookings      Booking[]
+  ratings       Rating[]
+  reports       RideReport[]
+  sharedTrips   SharedTrip[]
+  conversation  Conversation?
 
   @@index([status, departureAt, availableSeats])
   @@index([driverId, status])
@@ -680,50 +684,50 @@ model Ride {
 }
 
 model RideRoute {
-  id              String           @id @default(cuid())
-  rideId          String           @unique @map("ride_id")
-  routeVersion    Int              @default(1) @map("route_version")
-  distanceKm      Decimal          @map("distance_km") @db.Decimal(8, 2)
-  durationMinutes Int              @map("duration_minutes")
-  encodedPolyline String           @map("encoded_polyline") @db.MediumText
-  createdAt       DateTime         @default(now()) @map("created_at")
-  updatedAt       DateTime         @updatedAt @map("updated_at")
+  id              String   @id @default(cuid())
+  rideId          String   @unique @map("ride_id")
+  routeVersion    Int      @default(1) @map("route_version")
+  distanceKm      Decimal  @map("distance_km") @db.Decimal(8, 2)
+  durationMinutes Int      @map("duration_minutes")
+  encodedPolyline String   @map("encoded_polyline") @db.MediumText
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
 
-  ride            Ride             @relation(fields: [rideId], references: [id], onDelete: Cascade)
-  waypoints       RideRoutePoint[]
+  ride      Ride             @relation(fields: [rideId], references: [id], onDelete: Cascade)
+  waypoints RideRoutePoint[]
 
   @@map("ride_routes")
 }
 
 model RideRoutePoint {
-  id          String    @id @default(cuid())
-  rideRouteId String    @map("ride_route_id")
+  id          String   @id @default(cuid())
+  rideRouteId String   @map("ride_route_id")
   sequence    Int
-  latitude    Decimal   @db.Decimal(10, 7)
-  longitude   Decimal   @db.Decimal(10, 7)
-  createdAt   DateTime  @default(now()) @map("created_at")
+  latitude    Decimal  @db.Decimal(10, 7)
+  longitude   Decimal  @db.Decimal(10, 7)
+  createdAt   DateTime @default(now()) @map("created_at")
 
-  route       RideRoute @relation(fields: [rideRouteId], references: [id], onDelete: Cascade)
+  route RideRoute @relation(fields: [rideRouteId], references: [id], onDelete: Cascade)
 
   @@unique([rideRouteId, sequence])
   @@map("ride_route_points")
 }
 
 model RideStop {
-  id                 String    @id @default(cuid())
-  rideId             String    @map("ride_id")
-  stopType           StopType  @map("stop_type")
+  id                 String   @id @default(cuid())
+  rideId             String   @map("ride_id")
+  stopType           StopType @map("stop_type")
   name               String
-  latitude           Decimal   @db.Decimal(10, 7)
-  longitude          Decimal   @db.Decimal(10, 7)
+  latitude           Decimal  @db.Decimal(10, 7)
+  longitude          Decimal  @db.Decimal(10, 7)
   sequence           Int
-  estimatedArrivalAt DateTime  @map("estimated_arrival_at")
-  createdAt          DateTime  @default(now()) @map("created_at")
-  updatedAt          DateTime  @updatedAt @map("updated_at")
+  estimatedArrivalAt DateTime @map("estimated_arrival_at")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
 
-  ride               Ride      @relation(fields: [rideId], references: [id], onDelete: Cascade)
-  pickupBookings     Booking[] @relation("PickupStop")
-  dropoffBookings    Booking[] @relation("DropoffStop")
+  ride            Ride      @relation(fields: [rideId], references: [id], onDelete: Cascade)
+  pickupBookings  Booking[] @relation("PickupStop")
+  dropoffBookings Booking[] @relation("DropoffStop")
 
   @@unique([rideId, sequence])
   @@index([rideId, estimatedArrivalAt])
@@ -744,21 +748,21 @@ model RidePricing {
   createdAt         DateTime    @default(now()) @map("created_at")
   updatedAt         DateTime    @updatedAt @map("updated_at")
 
-  ride              Ride        @relation(fields: [rideId], references: [id], onDelete: Cascade)
+  ride Ride @relation(fields: [rideId], references: [id], onDelete: Cascade)
 
   @@map("ride_pricing")
 }
 
 model PricingRule {
-  id                    String      @id @default(cuid())
-  vehicleType           VehicleType @map("vehicle_type")
-  minimumDistanceKm     Decimal     @default(1.00) @map("minimum_distance_km") @db.Decimal(6, 2)
-  maximumDistanceKm     Decimal     @default(2000.00) @map("maximum_distance_km") @db.Decimal(8, 2)
-  ratePerKm             Decimal     @map("rate_per_km") @db.Decimal(6, 2)
-  maxContributionPerKm  Decimal     @map("max_contribution_per_km") @db.Decimal(6, 2)
-  isActive              Boolean     @default(true) @map("is_active")
-  createdAt             DateTime    @default(now()) @map("created_at")
-  updatedAt             DateTime    @updatedAt @map("updated_at")
+  id                   String      @id @default(cuid())
+  vehicleType          VehicleType @map("vehicle_type")
+  minimumDistanceKm    Decimal     @default(1.00) @map("minimum_distance_km") @db.Decimal(6, 2)
+  maximumDistanceKm    Decimal     @default(2000.00) @map("maximum_distance_km") @db.Decimal(8, 2)
+  ratePerKm            Decimal     @map("rate_per_km") @db.Decimal(6, 2)
+  maxContributionPerKm Decimal     @map("max_contribution_per_km") @db.Decimal(6, 2)
+  isActive             Boolean     @default(true) @map("is_active")
+  createdAt            DateTime    @default(now()) @map("created_at")
+  updatedAt            DateTime    @updatedAt @map("updated_at")
 
   @@index([vehicleType, isActive])
   @@map("pricing_rules")
@@ -787,10 +791,10 @@ model Booking {
   createdAt             DateTime      @default(now()) @map("created_at")
   updatedAt             DateTime      @updatedAt @map("updated_at")
 
-  ride                  Ride          @relation(fields: [rideId], references: [id], onDelete: Cascade)
-  passenger             User          @relation("PassengerBookings", fields: [passengerId], references: [id], onDelete: Cascade)
-  pickupStop            RideStop      @relation("PickupStop", fields: [pickupStopId], references: [id], onDelete: Restrict)
-  dropoffStop           RideStop      @relation("DropoffStop", fields: [dropoffStopId], references: [id], onDelete: Restrict)
+  ride        Ride     @relation(fields: [rideId], references: [id], onDelete: Cascade)
+  passenger   User     @relation("PassengerBookings", fields: [passengerId], references: [id], onDelete: Cascade)
+  pickupStop  RideStop @relation("PickupStop", fields: [pickupStopId], references: [id], onDelete: Restrict)
+  dropoffStop RideStop @relation("DropoffStop", fields: [dropoffStopId], references: [id], onDelete: Restrict)
 
   @@index([rideId, status])
   @@index([passengerId, status])
@@ -807,8 +811,8 @@ model SharedTrip {
   expiresAt  DateTime @map("expires_at")
   createdAt  DateTime @default(now()) @map("created_at")
 
-  ride       Ride     @relation(fields: [rideId], references: [id], onDelete: Cascade)
-  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ride Ride @relation(fields: [rideId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([rideId, isActive])
   @@map("shared_trips")
@@ -828,9 +832,9 @@ model Rating {
   createdAt  DateTime @default(now()) @map("created_at")
   updatedAt  DateTime @updatedAt @map("updated_at")
 
-  ride       Ride     @relation(fields: [rideId], references: [id], onDelete: Cascade)
-  fromUser   User     @relation("RatingsGiven", fields: [fromUserId], references: [id], onDelete: Cascade)
-  toUser     User     @relation("RatingsReceived", fields: [toUserId], references: [id], onDelete: Cascade)
+  ride     Ride @relation(fields: [rideId], references: [id], onDelete: Cascade)
+  fromUser User @relation("RatingsGiven", fields: [fromUserId], references: [id], onDelete: Cascade)
+  toUser   User @relation("RatingsReceived", fields: [toUserId], references: [id], onDelete: Cascade)
 
   @@unique([rideId, fromUserId, toUserId])
   @@index([toUserId])
@@ -851,9 +855,9 @@ model RideReport {
   createdAt      DateTime     @default(now()) @map("created_at")
   updatedAt      DateTime     @updatedAt @map("updated_at")
 
-  ride           Ride         @relation(fields: [rideId], references: [id], onDelete: Cascade)
-  reporter       User         @relation("ReportsFiled", fields: [reportedBy], references: [id], onDelete: Cascade)
-  reportedUser   User         @relation("ReportsReceived", fields: [reportedUserId], references: [id], onDelete: Cascade)
+  ride         Ride @relation(fields: [rideId], references: [id], onDelete: Cascade)
+  reporter     User @relation("ReportsFiled", fields: [reportedBy], references: [id], onDelete: Cascade)
+  reportedUser User @relation("ReportsReceived", fields: [reportedUserId], references: [id], onDelete: Cascade)
 
   @@index([status, createdAt])
   @@index([reportedUserId])
@@ -870,7 +874,7 @@ model Notification {
   readAt    DateTime?        @map("read_at")
   createdAt DateTime         @default(now()) @map("created_at")
 
-  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, readAt, createdAt])
   @@map("notifications")
@@ -881,14 +885,14 @@ model Notification {
 // ------------------------------------------------------------------------------
 
 model AdminUser {
-  id           String              @id @default(cuid())
+  id           String    @id @default(cuid())
   name         String
-  email        String              @unique
-  passwordHash String              @map("password_hash")
-  isActive     Boolean             @default(true) @map("is_active")
-  lastLoginAt  DateTime?           @map("last_login_at")
-  createdAt    DateTime            @default(now()) @map("created_at")
-  updatedAt    DateTime            @updatedAt @map("updated_at")
+  email        String    @unique
+  passwordHash String    @map("password_hash")
+  isActive     Boolean   @default(true) @map("is_active")
+  lastLoginAt  DateTime? @map("last_login_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
 
   roles        AdminUserRole[]
   activityLogs AdminActivityLog[]
@@ -897,11 +901,11 @@ model AdminUser {
 }
 
 model AdminRole {
-  id          String                @id @default(cuid())
-  name        String                @unique
+  id          String   @id @default(cuid())
+  name        String   @unique
   description String?
-  createdAt   DateTime              @default(now()) @map("created_at")
-  updatedAt   DateTime              @updatedAt @map("updated_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
 
   permissions AdminRolePermission[]
   users       AdminUserRole[]
@@ -910,55 +914,55 @@ model AdminRole {
 }
 
 model AdminPermission {
-  id          String                @id @default(cuid())
-  name        String                @unique
+  id          String   @id @default(cuid())
+  name        String   @unique
   description String?
-  createdAt   DateTime              @default(now()) @map("created_at")
-  updatedAt   DateTime              @updatedAt @map("updated_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
 
-  roles       AdminRolePermission[]
+  roles AdminRolePermission[]
 
   @@map("admin_permissions")
 }
 
 model AdminRolePermission {
-  id           String          @id @default(cuid())
-  roleId       String          @map("role_id")
-  permissionId String          @map("permission_id")
-  createdAt    DateTime        @default(now()) @map("created_at")
+  id           String   @id @default(cuid())
+  roleId       String   @map("role_id")
+  permissionId String   @map("permission_id")
+  createdAt    DateTime @default(now()) @map("created_at")
 
-  role         AdminRole       @relation(fields: [roleId], references: [id], onDelete: Cascade)
-  permission   AdminPermission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  role       AdminRole       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission AdminPermission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
 
   @@unique([roleId, permissionId])
   @@map("admin_role_permissions")
 }
 
 model AdminUserRole {
-  id          String    @id @default(cuid())
-  adminUserId String    @map("admin_user_id")
-  roleId      String    @map("role_id")
-  createdAt   DateTime  @default(now()) @map("created_at")
+  id          String   @id @default(cuid())
+  adminUserId String   @map("admin_user_id")
+  roleId      String   @map("role_id")
+  createdAt   DateTime @default(now()) @map("created_at")
 
-  adminUser   AdminUser @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
-  role        AdminRole @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  adminUser AdminUser @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+  role      AdminRole @relation(fields: [roleId], references: [id], onDelete: Cascade)
 
   @@unique([adminUserId, roleId])
   @@map("admin_user_roles")
 }
 
 model AdminActivityLog {
-  id         String    @id @default(cuid())
-  adminId    String    @map("admin_id")
+  id         String   @id @default(cuid())
+  adminId    String   @map("admin_id")
   action     String
-  entityType String    @map("entity_type")
-  entityId   String    @map("entity_id")
-  oldValues  String?   @map("old_values") @db.Text
-  newValues  String?   @map("new_values") @db.Text
-  ipAddress  String?   @map("ip_address")
-  createdAt  DateTime  @default(now()) @map("created_at")
+  entityType String   @map("entity_type")
+  entityId   String   @map("entity_id")
+  oldValues  String?  @map("old_values") @db.Text
+  newValues  String?  @map("new_values") @db.Text
+  ipAddress  String?  @map("ip_address")
+  createdAt  DateTime @default(now()) @map("created_at")
 
-  admin      AdminUser @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  admin AdminUser @relation(fields: [adminId], references: [id], onDelete: Cascade)
 
   @@index([adminId, createdAt])
   @@index([entityType, entityId])
@@ -970,23 +974,23 @@ model AdminActivityLog {
 // ------------------------------------------------------------------------------
 
 model Conversation {
-  id            String                  @id @default(cuid())
-  uuid          String                  @unique @default(uuid())
-  type          ConversationType        @default(DIRECT)
+  id            String           @id @default(cuid())
+  uuid          String           @unique @default(uuid())
+  type          ConversationType @default(DIRECT)
   title         String?
-  rideId        String?                 @unique @map("ride_id")
-  communityId   String?                 @map("community_id")
-  bikerTripId   String?                 @unique @map("biker_trip_id")
-  isArchived    Boolean                 @default(false) @map("is_archived")
-  lastMessageAt DateTime                @default(now()) @map("last_message_at")
-  createdAt     DateTime                @default(now()) @map("created_at")
-  updatedAt     DateTime                @updatedAt @map("updated_at")
+  rideId        String?          @unique @map("ride_id")
+  communityId   String?          @map("community_id")
+  bikerTripId   String?          @unique @map("biker_trip_id")
+  isArchived    Boolean          @default(false) @map("is_archived")
+  lastMessageAt DateTime         @default(now()) @map("last_message_at")
+  createdAt     DateTime         @default(now()) @map("created_at")
+  updatedAt     DateTime         @updatedAt @map("updated_at")
 
-  ride          Ride?                   @relation(fields: [rideId], references: [id], onDelete: Cascade)
-  community     Community?              @relation(fields: [communityId], references: [id], onDelete: Cascade)
-  bikerTrip     BikerTrip?              @relation(fields: [bikerTripId], references: [id], onDelete: Cascade)
-  participants  ConversationParticipant[]
-  messages      ChatMessage[]
+  ride         Ride?                     @relation(fields: [rideId], references: [id], onDelete: Cascade)
+  community    Community?                @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  bikerTrip    BikerTrip?                @relation(fields: [bikerTripId], references: [id], onDelete: Cascade)
+  participants ConversationParticipant[]
+  messages     ChatMessage[]
 
   @@index([type, isArchived])
   @@index([lastMessageAt])
@@ -994,23 +998,23 @@ model Conversation {
 }
 
 model ConversationParticipant {
-  id             String       @id @default(cuid())
-  conversationId String       @map("conversation_id")
-  userId         String       @map("user_id")
-  lastReadAt     DateTime?    @map("last_read_at")
-  isMuted        Boolean      @default(false) @map("is_muted")
+  id             String    @id @default(cuid())
+  conversationId String    @map("conversation_id")
+  userId         String    @map("user_id")
+  lastReadAt     DateTime? @map("last_read_at")
+  isMuted        Boolean   @default(false) @map("is_muted")
   // Per-user chat list state (WhatsApp-style): archiving or deleting a chat
   // only affects this participant's own view.
-  isArchived     Boolean      @default(false) @map("is_archived")
-  archivedAt     DateTime?    @map("archived_at")
+  isArchived     Boolean   @default(false) @map("is_archived")
+  archivedAt     DateTime? @map("archived_at")
   // "Delete chat": hidden from my list until a new message arrives, and
   // messages up to clearedAt are no longer shown to me.
-  isHidden       Boolean      @default(false) @map("is_hidden")
-  clearedAt      DateTime?    @map("cleared_at")
-  joinedAt       DateTime     @default(now()) @map("joined_at")
+  isHidden       Boolean   @default(false) @map("is_hidden")
+  clearedAt      DateTime? @map("cleared_at")
+  joinedAt       DateTime  @default(now()) @map("joined_at")
 
-  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([conversationId, userId])
   @@index([userId])
@@ -1019,19 +1023,19 @@ model ConversationParticipant {
 }
 
 model ChatMessage {
-  id             String       @id @default(cuid())
-  conversationId String       @map("conversation_id")
-  senderId       String       @map("sender_id")
-  messageType    MessageType  @default(TEXT) @map("message_type")
-  content        String       @db.Text
-  latitude       Decimal?     @db.Decimal(10, 7)
-  longitude      Decimal?     @db.Decimal(10, 7)
-  mediaUrl       String?      @map("media_url")
-  isDeleted      Boolean      @default(false) @map("is_deleted")
-  createdAt      DateTime     @default(now()) @map("created_at")
+  id             String      @id @default(cuid())
+  conversationId String      @map("conversation_id")
+  senderId       String      @map("sender_id")
+  messageType    MessageType @default(TEXT) @map("message_type")
+  content        String      @db.Text
+  latitude       Decimal?    @db.Decimal(10, 7)
+  longitude      Decimal?    @db.Decimal(10, 7)
+  mediaUrl       String?     @map("media_url")
+  isDeleted      Boolean     @default(false) @map("is_deleted")
+  createdAt      DateTime    @default(now()) @map("created_at")
 
-  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  sender         User         @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User         @relation(fields: [senderId], references: [id], onDelete: Cascade)
 
   @@index([conversationId, createdAt])
   @@map("chat_messages")
@@ -1075,9 +1079,9 @@ model SocialJourney {
   createdAt         DateTime             @default(now()) @map("created_at")
   updatedAt         DateTime             @updatedAt @map("updated_at")
 
-  user              User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
-  stops             JourneyStop[]
-  preferences       JourneyPreference?
+  user        User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  stops       JourneyStop[]
+  preferences JourneyPreference?
 
   @@index([status, departureDate, startCell])
   @@index([status, departureDate, endCell])
@@ -1087,19 +1091,19 @@ model SocialJourney {
 }
 
 model JourneyStop {
-  id                 String        @id @default(cuid())
-  journeyId          String        @map("journey_id")
+  id                 String    @id @default(cuid())
+  journeyId          String    @map("journey_id")
   name               String
-  latitude           Decimal       @db.Decimal(10, 7)
-  longitude          Decimal       @db.Decimal(10, 7)
+  latitude           Decimal   @db.Decimal(10, 7)
+  longitude          Decimal   @db.Decimal(10, 7)
   sequence           Int
   cell               String
-  estimatedArrivalAt DateTime?     @map("estimated_arrival_at")
-  dwellMinutes       Int           @default(0) @map("dwell_minutes")
+  estimatedArrivalAt DateTime? @map("estimated_arrival_at")
+  dwellMinutes       Int       @default(0) @map("dwell_minutes")
   notes              String?
-  createdAt          DateTime      @default(now()) @map("created_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
 
-  journey            SocialJourney @relation(fields: [journeyId], references: [id], onDelete: Cascade)
+  journey SocialJourney @relation(fields: [journeyId], references: [id], onDelete: Cascade)
 
   @@unique([journeyId, sequence])
   @@index([journeyId, sequence])
@@ -1118,52 +1122,52 @@ model JourneyPreference {
   interests        String?          @db.Text
   notes            String?          @db.Text
 
-  journey          SocialJourney    @relation(fields: [journeyId], references: [id], onDelete: Cascade)
+  journey SocialJourney @relation(fields: [journeyId], references: [id], onDelete: Cascade)
 
   @@map("journey_preferences")
 }
 
 model BikerTrip {
-  id                 String                @id @default(cuid())
-  uuid               String                @unique @default(uuid())
-  organizerId        String                @map("organizer_id")
+  id                 String     @id @default(cuid())
+  uuid               String     @unique @default(uuid())
+  organizerId        String     @map("organizer_id")
   title              String
-  description        String                @db.Text
-  coverImageUrl      String?               @map("cover_image_url") @db.Text
-  status             TripStatus            @default(PUBLISHED)
-  startDate          DateTime              @map("start_date")
-  endDate            DateTime              @map("end_date")
-  startTime          String?               @map("start_time")
-  startLocationName  String                @map("start_location_name")
-  startLat           Decimal               @map("start_lat") @db.Decimal(10, 7)
-  startLng           Decimal               @map("start_lng") @db.Decimal(10, 7)
-  startCell          String                @map("start_cell")
-  endLocationName    String                @map("end_location_name")
-  endLat             Decimal               @map("end_lat") @db.Decimal(10, 7)
-  endLng             Decimal               @map("end_lng") @db.Decimal(10, 7)
-  endCell            String                @map("end_cell")
-  minRiders          Int                   @default(2) @map("min_riders")
-  maxRiders          Int                   @default(10) @map("max_riders")
-  currentRiders      Int                   @default(1) @map("current_riders")
-  distanceKm         Decimal               @default(0.00) @map("distance_km") @db.Decimal(8, 2)
-  durationDays       Int                   @default(1) @map("duration_days")
-  encodedPolyline    String?               @map("encoded_polyline") @db.MediumText
-  minLat             Decimal?              @map("min_lat") @db.Decimal(10, 7)
-  maxLat             Decimal?              @map("max_lat") @db.Decimal(10, 7)
-  minLng             Decimal?              @map("min_lng") @db.Decimal(10, 7)
-  maxLng             Decimal?              @map("max_lng") @db.Decimal(10, 7)
-  cancelledAt        DateTime?             @map("cancelled_at")
-  cancellationReason String?               @map("cancellation_reason") @db.Text
-  createdAt          DateTime              @default(now()) @map("created_at")
-  updatedAt          DateTime              @updatedAt @map("updated_at")
+  description        String     @db.Text
+  coverImageUrl      String?    @map("cover_image_url") @db.Text
+  status             TripStatus @default(PUBLISHED)
+  startDate          DateTime   @map("start_date")
+  endDate            DateTime   @map("end_date")
+  startTime          String?    @map("start_time")
+  startLocationName  String     @map("start_location_name")
+  startLat           Decimal    @map("start_lat") @db.Decimal(10, 7)
+  startLng           Decimal    @map("start_lng") @db.Decimal(10, 7)
+  startCell          String     @map("start_cell")
+  endLocationName    String     @map("end_location_name")
+  endLat             Decimal    @map("end_lat") @db.Decimal(10, 7)
+  endLng             Decimal    @map("end_lng") @db.Decimal(10, 7)
+  endCell            String     @map("end_cell")
+  minRiders          Int        @default(2) @map("min_riders")
+  maxRiders          Int        @default(10) @map("max_riders")
+  currentRiders      Int        @default(1) @map("current_riders")
+  distanceKm         Decimal    @default(0.00) @map("distance_km") @db.Decimal(8, 2)
+  durationDays       Int        @default(1) @map("duration_days")
+  encodedPolyline    String?    @map("encoded_polyline") @db.MediumText
+  minLat             Decimal?   @map("min_lat") @db.Decimal(10, 7)
+  maxLat             Decimal?   @map("max_lat") @db.Decimal(10, 7)
+  minLng             Decimal?   @map("min_lng") @db.Decimal(10, 7)
+  maxLng             Decimal?   @map("max_lng") @db.Decimal(10, 7)
+  cancelledAt        DateTime?  @map("cancelled_at")
+  cancellationReason String?    @map("cancellation_reason") @db.Text
+  createdAt          DateTime   @default(now()) @map("created_at")
+  updatedAt          DateTime   @updatedAt @map("updated_at")
 
-  organizer          User                  @relation("BikerTripOrganizer", fields: [organizerId], references: [id], onDelete: Cascade)
-  requirements       BikerTripRequirement?
-  preferences        BikerTripPreference?
-  stops              BikerTripStop[]
-  members            TripMember[]
-  meetups            TripMeetup[]
-  conversation       Conversation?
+  organizer    User                  @relation("BikerTripOrganizer", fields: [organizerId], references: [id], onDelete: Cascade)
+  requirements BikerTripRequirement?
+  preferences  BikerTripPreference?
+  stops        BikerTripStop[]
+  members      TripMember[]
+  meetups      TripMeetup[]
+  conversation Conversation?
 
   @@index([status, startDate, startCell])
   @@index([status, startDate, endCell])
@@ -1173,19 +1177,19 @@ model BikerTrip {
 }
 
 model BikerTripRequirement {
-  id                 String    @id @default(cuid())
-  tripId             String    @unique @map("trip_id")
-  minEngineCc        Int       @default(150) @map("min_engine_cc")
-  maxEngineCc        Int?      @map("max_engine_cc")
-  allowedBikeTypes   String?   @map("allowed_bike_types") @db.Text
-  helmetMandatory    Boolean   @default(true) @map("helmet_mandatory")
-  licenseMandatory   Boolean   @default(true) @map("license_mandatory")
-  rcMandatory        Boolean   @default(true) @map("rc_mandatory")
-  insuranceMandatory Boolean   @default(true) @map("insurance_mandatory")
-  requiredGear       String    @map("required_gear") @db.Text
-  customRules        String?   @map("custom_rules") @db.Text
+  id                 String  @id @default(cuid())
+  tripId             String  @unique @map("trip_id")
+  minEngineCc        Int     @default(150) @map("min_engine_cc")
+  maxEngineCc        Int?    @map("max_engine_cc")
+  allowedBikeTypes   String? @map("allowed_bike_types") @db.Text
+  helmetMandatory    Boolean @default(true) @map("helmet_mandatory")
+  licenseMandatory   Boolean @default(true) @map("license_mandatory")
+  rcMandatory        Boolean @default(true) @map("rc_mandatory")
+  insuranceMandatory Boolean @default(true) @map("insurance_mandatory")
+  requiredGear       String  @map("required_gear") @db.Text
+  customRules        String? @map("custom_rules") @db.Text
 
-  trip               BikerTrip @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  trip BikerTrip @relation(fields: [tripId], references: [id], onDelete: Cascade)
 
   @@map("biker_trip_requirements")
 }
@@ -1202,7 +1206,7 @@ model BikerTripPreference {
   maxRidingHoursPerDay Int              @default(6) @map("max_riding_hours_per_day")
   additionalNotes      String?          @map("additional_notes") @db.Text
 
-  trip                 BikerTrip        @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  trip BikerTrip @relation(fields: [tripId], references: [id], onDelete: Cascade)
 
   @@map("biker_trip_preferences")
 }
@@ -1221,7 +1225,7 @@ model BikerTripStop {
   isNightHalt          Boolean   @default(false) @map("is_night_halt")
   description          String?
 
-  trip                 BikerTrip @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  trip BikerTrip @relation(fields: [tripId], references: [id], onDelete: Cascade)
 
   @@unique([tripId, sequence])
   @@index([tripId, sequence])
@@ -1245,8 +1249,8 @@ model TripMember {
   createdAt             DateTime         @default(now()) @map("created_at")
   updatedAt             DateTime         @updatedAt @map("updated_at")
 
-  trip                  BikerTrip        @relation(fields: [tripId], references: [id], onDelete: Cascade)
-  user                  User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trip BikerTrip @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  user User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([tripId, userId])
   @@index([tripId, status])
@@ -1255,18 +1259,18 @@ model TripMember {
 }
 
 model TripMeetup {
-  id           String    @id @default(cuid())
-  tripId       String    @map("trip_id")
+  id           String   @id @default(cuid())
+  tripId       String   @map("trip_id")
   title        String
-  description  String?   @db.Text
-  meetupAt     DateTime  @map("meetup_at")
-  locationName String    @map("location_name")
-  latitude     Decimal   @db.Decimal(10, 7)
-  longitude    Decimal   @db.Decimal(10, 7)
-  createdAt    DateTime  @default(now()) @map("created_at")
-  updatedAt    DateTime  @updatedAt @map("updated_at")
+  description  String?  @db.Text
+  meetupAt     DateTime @map("meetup_at")
+  locationName String   @map("location_name")
+  latitude     Decimal  @db.Decimal(10, 7)
+  longitude    Decimal  @db.Decimal(10, 7)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
 
-  trip         BikerTrip @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  trip BikerTrip @relation(fields: [tripId], references: [id], onDelete: Cascade)
 
   @@index([tripId, meetupAt])
   @@map("trip_meetups")
@@ -1310,26 +1314,26 @@ enum ParkingBookingStatus {
 }
 
 model ParkingSlot {
-  id           String           @id @default(cuid())
-  ownerId      String           @map("owner_id")
-  title        String
-  address      String           @db.Text
-  latitude     Decimal          @db.Decimal(10, 7)
-  longitude    Decimal          @db.Decimal(10, 7)
-  vehicleTypes           Json             @map("vehicle_types")
-  pricePerHour           Decimal          @map("price_per_hour") @db.Decimal(10, 2)
-  allowWeekly            Boolean          @default(true) @map("allow_weekly")
-  weeklyDiscountPercent  Decimal          @default(15) @map("weekly_discount_percent") @db.Decimal(5, 2)
-  allowMonthly           Boolean          @default(true) @map("allow_monthly")
-  monthlyDiscountPercent Decimal          @default(25) @map("monthly_discount_percent") @db.Decimal(5, 2)
+  id                     String   @id @default(cuid())
+  ownerId                String   @map("owner_id")
+  title                  String
+  address                String   @db.Text
+  latitude               Decimal  @db.Decimal(10, 7)
+  longitude              Decimal  @db.Decimal(10, 7)
+  vehicleTypes           Json     @map("vehicle_types")
+  pricePerHour           Decimal  @map("price_per_hour") @db.Decimal(10, 2)
+  allowWeekly            Boolean  @default(true) @map("allow_weekly")
+  weeklyDiscountPercent  Decimal  @default(15) @map("weekly_discount_percent") @db.Decimal(5, 2)
+  allowMonthly           Boolean  @default(true) @map("allow_monthly")
+  monthlyDiscountPercent Decimal  @default(25) @map("monthly_discount_percent") @db.Decimal(5, 2)
   images                 Json?
-  description  String?          @db.Text
-  isAvailable  Boolean          @default(true) @map("is_available")
-  createdAt    DateTime         @default(now()) @map("created_at")
-  updatedAt    DateTime         @updatedAt @map("updated_at")
+  description            String?  @db.Text
+  isAvailable            Boolean  @default(true) @map("is_available")
+  createdAt              DateTime @default(now()) @map("created_at")
+  updatedAt              DateTime @updatedAt @map("updated_at")
 
-  owner        User             @relation("ParkingOwnerSlots", fields: [ownerId], references: [id], onDelete: Cascade)
-  bookings     ParkingBooking[]
+  owner    User             @relation("ParkingOwnerSlots", fields: [ownerId], references: [id], onDelete: Cascade)
+  bookings ParkingBooking[]
 
   @@index([ownerId])
   @@index([isAvailable, createdAt])
@@ -1337,10 +1341,10 @@ model ParkingSlot {
 }
 
 model ParkingBooking {
-  id            String               @id @default(cuid())
-  slotId        String               @map("slot_id")
-  userId        String               @map("user_id")
-  vehicleType   String               @map("vehicle_type")
+  id              String               @id @default(cuid())
+  slotId          String               @map("slot_id")
+  userId          String               @map("user_id")
+  vehicleType     String               @map("vehicle_type")
   bookingDate     DateTime             @map("booking_date")
   durationHours   Int                  @map("duration_hours")
   planType        String               @default("hourly") @map("plan_type")
@@ -1348,28 +1352,28 @@ model ParkingBooking {
   discountPercent Decimal              @default(0) @map("discount_percent") @db.Decimal(5, 2)
   originalAmount  Decimal?             @map("original_amount") @db.Decimal(10, 2)
   pricePerHour    Decimal              @map("price_per_hour") @db.Decimal(10, 2)
-  totalAmount   Decimal              @map("total_amount") @db.Decimal(10, 2)
-  status        ParkingBookingStatus @default(PENDING)
+  totalAmount     Decimal              @map("total_amount") @db.Decimal(10, 2)
+  status          ParkingBookingStatus @default(PENDING)
   /// bookingDate + durationHours (durationHours includes extensions). Kept as a
   /// column so the reminder job can query sessions about to end.
-  endAt           DateTime?          @map("end_at")
-  extendedHours   Int                @default(0) @map("extended_hours")
-  extensionAmount Decimal            @default(0) @map("extension_amount") @db.Decimal(10, 2)
+  endAt           DateTime?            @map("end_at")
+  extendedHours   Int                  @default(0) @map("extended_hours")
+  extensionAmount Decimal              @default(0) @map("extension_amount") @db.Decimal(10, 2)
   /// When the "ends in 10 minutes" reminder went out; cleared on extension.
-  reminderSentAt  DateTime?          @map("reminder_sent_at")
+  reminderSentAt  DateTime?            @map("reminder_sent_at")
   /// When the vehicle vacated the space (driver vacate or owner mark-vacated).
-  vacatedAt       DateTime?          @map("vacated_at")
+  vacatedAt       DateTime?            @map("vacated_at")
   /// Who recorded the vacate: 'driver' or 'owner'.
-  vacatedBy       String?            @map("vacated_by")
-  acceptedAt      DateTime?          @map("accepted_at")
-  rejectedAt      DateTime?          @map("rejected_at")
-  rejectedReason  String?            @map("rejected_reason") @db.Text
-  createdAt     DateTime             @default(now()) @map("created_at")
-  updatedAt     DateTime             @updatedAt @map("updated_at")
+  vacatedBy       String?              @map("vacated_by")
+  acceptedAt      DateTime?            @map("accepted_at")
+  rejectedAt      DateTime?            @map("rejected_at")
+  rejectedReason  String?              @map("rejected_reason") @db.Text
+  createdAt       DateTime             @default(now()) @map("created_at")
+  updatedAt       DateTime             @updatedAt @map("updated_at")
 
-  slot          ParkingSlot          @relation(fields: [slotId], references: [id], onDelete: Cascade)
-  user          User                 @relation("ParkingUserBookings", fields: [userId], references: [id], onDelete: Cascade)
-  extensions    ParkingBookingExtension[]
+  slot       ParkingSlot               @relation(fields: [slotId], references: [id], onDelete: Cascade)
+  user       User                      @relation("ParkingUserBookings", fields: [userId], references: [id], onDelete: Cascade)
+  extensions ParkingBookingExtension[]
 
   @@index([userId, createdAt])
   @@index([slotId, status])
@@ -1379,16 +1383,16 @@ model ParkingBooking {
 
 /// One "extend my parking" purchase: hours added and what they cost.
 model ParkingBookingExtension {
-  id            String         @id @default(cuid())
-  bookingId     String         @map("booking_id")
+  id            String   @id @default(cuid())
+  bookingId     String   @map("booking_id")
   hours         Int
-  pricePerHour  Decimal        @map("price_per_hour") @db.Decimal(10, 2)
-  amount        Decimal        @db.Decimal(10, 2)
-  previousEndAt DateTime       @map("previous_end_at")
-  newEndAt      DateTime       @map("new_end_at")
-  createdAt     DateTime       @default(now()) @map("created_at")
+  pricePerHour  Decimal  @map("price_per_hour") @db.Decimal(10, 2)
+  amount        Decimal  @db.Decimal(10, 2)
+  previousEndAt DateTime @map("previous_end_at")
+  newEndAt      DateTime @map("new_end_at")
+  createdAt     DateTime @default(now()) @map("created_at")
 
-  booking       ParkingBooking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  booking ParkingBooking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
 
   @@index([bookingId, createdAt])
   @@map("parking_booking_extensions")
@@ -1410,10 +1414,126 @@ model ParkingKyc {
   createdAt       DateTime           @default(now()) @map("created_at")
   updatedAt       DateTime           @updatedAt @map("updated_at")
 
-  user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([status, createdAt])
   @@map("parking_kyc")
+}
+
+// ------------------------------------------------------------------------------
+// DOMAIN: HOMELY STAY (Homestays: hosts rent rooms/homes, guests pay host directly)
+// ------------------------------------------------------------------------------
+
+enum HomeStayType {
+  ENTIRE_HOME
+  PRIVATE_ROOM
+  SHARED_ROOM
+}
+
+enum HomeStayBookingStatus {
+  PENDING
+  CONFIRMED
+  CHECKED_IN
+  COMPLETED
+  CANCELLED
+  REJECTED
+}
+
+model HomeStay {
+  id              String       @id @default(cuid())
+  hostId          String       @map("host_id")
+  title           String
+  description     String?      @db.Text
+  stayType        HomeStayType @default(PRIVATE_ROOM) @map("stay_type")
+  /// Full address: shown to a guest only once their booking is confirmed.
+  address         String       @db.Text
+  /// Public locality shown in search results (e.g. "Banjara Hills").
+  area            String?
+  city            String
+  latitude        Decimal      @db.Decimal(10, 7)
+  longitude       Decimal      @db.Decimal(10, 7)
+  pricePerNight   Decimal      @map("price_per_night") @db.Decimal(10, 2)
+  maxGuests       Int          @default(2) @map("max_guests")
+  bedrooms        Int          @default(1)
+  beds            Int          @default(1)
+  bathrooms       Int          @default(1)
+  amenities       Json?
+  houseRules      String?      @map("house_rules") @db.Text
+  checkInTime     String       @default("12:00") @map("check_in_time")
+  checkOutTime    String       @default("11:00") @map("check_out_time")
+  images          Json?
+  /// Dates the host has blocked, as "YYYY-MM-DD" strings.
+  blockedDates    Json?        @map("blocked_dates")
+  isActive        Boolean      @default(true) @map("is_active")
+  /// Set by admin moderation; a suspended stay is hidden and the host cannot re-activate it.
+  isSuspended     Boolean      @default(false) @map("is_suspended")
+  suspendedReason String?      @map("suspended_reason") @db.Text
+  ratingAvg       Decimal      @default(0) @map("rating_avg") @db.Decimal(3, 2)
+  ratingCount     Int          @default(0) @map("rating_count")
+  deletedAt       DateTime?    @map("deleted_at")
+  createdAt       DateTime     @default(now()) @map("created_at")
+  updatedAt       DateTime     @updatedAt @map("updated_at")
+
+  host     User              @relation("HomeStayHost", fields: [hostId], references: [id], onDelete: Cascade)
+  bookings HomeStayBooking[]
+  reviews  HomeStayReview[]
+
+  @@index([hostId])
+  @@index([isActive, isSuspended, deletedAt])
+  @@index([city])
+  @@map("home_stays")
+}
+
+model HomeStayBooking {
+  id             String                @id @default(cuid())
+  stayId         String                @map("stay_id")
+  guestId        String                @map("guest_id")
+  checkIn        DateTime              @map("check_in") @db.Date
+  checkOut       DateTime              @map("check_out") @db.Date
+  nights         Int
+  guests         Int                   @default(1)
+  pricePerNight  Decimal               @map("price_per_night") @db.Decimal(10, 2)
+  totalAmount    Decimal               @map("total_amount") @db.Decimal(10, 2)
+  /// Payment is settled directly with the host at the stay.
+  paymentMode    String                @default("PAY_AT_STAY") @map("payment_mode")
+  messageToHost  String?               @map("message_to_host") @db.Text
+  status         HomeStayBookingStatus @default(PENDING)
+  acceptedAt     DateTime?             @map("accepted_at")
+  rejectedAt     DateTime?             @map("rejected_at")
+  rejectedReason String?               @map("rejected_reason") @db.Text
+  cancelledAt    DateTime?             @map("cancelled_at")
+  /// 'guest' | 'host' | 'admin'
+  cancelledBy    String?               @map("cancelled_by")
+  cancelReason   String?               @map("cancel_reason") @db.Text
+  checkedInAt    DateTime?             @map("checked_in_at")
+  completedAt    DateTime?             @map("completed_at")
+  createdAt      DateTime              @default(now()) @map("created_at")
+  updatedAt      DateTime              @updatedAt @map("updated_at")
+
+  stay   HomeStay        @relation(fields: [stayId], references: [id], onDelete: Cascade)
+  guest  User            @relation("HomeStayGuestBookings", fields: [guestId], references: [id], onDelete: Cascade)
+  review HomeStayReview?
+
+  @@index([stayId, status, checkIn])
+  @@index([guestId, createdAt])
+  @@map("home_stay_bookings")
+}
+
+model HomeStayReview {
+  id         String   @id @default(cuid())
+  stayId     String   @map("stay_id")
+  bookingId  String   @unique @map("booking_id")
+  reviewerId String   @map("reviewer_id")
+  rating     Int
+  comment    String?  @db.Text
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  stay     HomeStay        @relation(fields: [stayId], references: [id], onDelete: Cascade)
+  booking  HomeStayBooking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  reviewer User            @relation("HomeStayReviewer", fields: [reviewerId], references: [id], onDelete: Cascade)
+
+  @@index([stayId, createdAt])
+  @@map("home_stay_reviews")
 }
 
 // ------------------------------------------------------------------------------
@@ -1426,33 +1546,33 @@ enum WalaAiRole {
 }
 
 model WalaAiSession {
-  id          String          @id @default(cuid())
-  userId      String          @map("user_id")
-  contextJson Json?           @map("context_json")
-  createdAt   DateTime        @default(now()) @map("created_at")
-  updatedAt   DateTime        @updatedAt @map("updated_at")
+  id          String   @id @default(cuid())
+  userId      String   @map("user_id")
+  contextJson Json?    @map("context_json")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
 
-  user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
-  messages    WalaAiMessage[]
+  user     User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages WalaAiMessage[]
 
   @@index([userId, updatedAt])
   @@map("wala_ai_sessions")
 }
 
 model WalaAiMessage {
-  id          String        @id @default(cuid())
-  sessionId   String        @map("session_id")
-  userId      String        @map("user_id")
+  id          String     @id @default(cuid())
+  sessionId   String     @map("session_id")
+  userId      String     @map("user_id")
   role        WalaAiRole
-  content     String        @db.Text
-  language    String        @default("en")
+  content     String     @db.Text
+  language    String     @default("en")
   intent      String?
-  cardsJson   Json?         @map("cards_json")
-  actionsJson Json?         @map("actions_json")
-  createdAt   DateTime      @default(now()) @map("created_at")
+  cardsJson   Json?      @map("cards_json")
+  actionsJson Json?      @map("actions_json")
+  createdAt   DateTime   @default(now()) @map("created_at")
 
-  session     WalaAiSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session WalaAiSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  user    User          @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([sessionId, createdAt])
   @@index([userId, createdAt])
@@ -1472,14 +1592,12 @@ model RecentPlaceSearch {
   lastUsedAt  DateTime @default(now()) @map("last_used_at")
   createdAt   DateTime @default(now()) @map("created_at")
 
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, lastUsedAt])
   @@index([userId, placeId])
   @@map("recent_place_searches")
 }
-
-
 
 // ==============================================================================
 // Driver Rewards: 5-Day "Up & Down" Streak, Scratch Cards, Wala Wallet
@@ -1496,38 +1614,38 @@ enum WalletTxType {
   STREAK_REWARD
   REDEMPTION
   REDEMPTION_REFUND // coins returned when a payout FAILED
-  ADMIN_ADJUSTMENT  // manual +/- correction by an admin
+  ADMIN_ADJUSTMENT // manual +/- correction by an admin
 }
 
 model DriverStreak {
-  userId             String    @id @map("user_id")
-  currentStreak      Int       @default(0) @map("current_streak")
-  todayUpCompleted   Boolean   @default(false) @map("today_up_completed")
-  todayDownCompleted Boolean   @default(false) @map("today_down_completed")
-  upOriginLat        Decimal?  @map("up_origin_lat") @db.Decimal(10, 7)
-  upOriginLng        Decimal?  @map("up_origin_lng") @db.Decimal(10, 7)
-  upDestLat          Decimal?  @map("up_dest_lat") @db.Decimal(10, 7)
-  upDestLng          Decimal?  @map("up_dest_lng") @db.Decimal(10, 7)
-  upRideId           String?   @map("up_ride_id")
-  downRideId         String?   @map("down_ride_id")
-  lastUpdatedDate    String?   @map("last_updated_date") @db.VarChar(10) // YYYY-MM-DD (IST)
-  updatedAt          DateTime  @updatedAt @map("updated_at")
+  userId             String   @id @map("user_id")
+  currentStreak      Int      @default(0) @map("current_streak")
+  todayUpCompleted   Boolean  @default(false) @map("today_up_completed")
+  todayDownCompleted Boolean  @default(false) @map("today_down_completed")
+  upOriginLat        Decimal? @map("up_origin_lat") @db.Decimal(10, 7)
+  upOriginLng        Decimal? @map("up_origin_lng") @db.Decimal(10, 7)
+  upDestLat          Decimal? @map("up_dest_lat") @db.Decimal(10, 7)
+  upDestLng          Decimal? @map("up_dest_lng") @db.Decimal(10, 7)
+  upRideId           String?  @map("up_ride_id")
+  downRideId         String?  @map("down_ride_id")
+  lastUpdatedDate    String?  @map("last_updated_date") @db.VarChar(10) // YYYY-MM-DD (IST)
+  updatedAt          DateTime @updatedAt @map("updated_at")
 
-  user               User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("driver_streaks")
 }
 
 model ScratchCard {
-  id          String    @id @default(cuid())
-  userId      String    @map("user_id")
-  coinAmount  Int       @map("coin_amount")
-  isScratched Boolean   @default(false) @map("is_scratched")
-  sourceRideId String?  @map("source_ride_id")
-  createdAt   DateTime  @default(now()) @map("created_at")
-  scratchedAt DateTime? @map("scratched_at")
+  id           String    @id @default(cuid())
+  userId       String    @map("user_id")
+  coinAmount   Int       @map("coin_amount")
+  isScratched  Boolean   @default(false) @map("is_scratched")
+  sourceRideId String?   @map("source_ride_id")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  scratchedAt  DateTime? @map("scratched_at")
 
-  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, isScratched])
   @@index([userId, createdAt])
@@ -1535,23 +1653,23 @@ model ScratchCard {
 }
 
 model WalletTransaction {
-  id              String       @id @default(cuid())
-  userId          String       @map("user_id")
-  coinsDelta      Int          @map("coins_delta")
-  rupeeEquivalent Decimal      @map("rupee_equivalent") @db.Decimal(10, 2)
-  type            WalletTxType
-  description     String       @db.VarChar(255)
-  scratchCardId   String?      @unique @map("scratch_card_id") // one credit per card
-  payoutUpiId     String?      @map("payout_upi_id") @db.VarChar(100) // REDEMPTION only
-  payoutStatus    PayoutStatus? @map("payout_status")             // REDEMPTION only
-  payoutReference String?      @map("payout_reference") @db.VarChar(100) // UTR / bank ref when PAID
-  payoutProcessedAt DateTime?  @map("payout_processed_at")
-  processedByAdminId String?   @map("processed_by_admin_id")
-  adminNote       String?      @map("admin_note") @db.VarChar(500)
-  refundOfTxId    String?      @unique @map("refund_of_tx_id") // one refund per failed payout
-  timestamp       DateTime     @default(now())
+  id                 String        @id @default(cuid())
+  userId             String        @map("user_id")
+  coinsDelta         Int           @map("coins_delta")
+  rupeeEquivalent    Decimal       @map("rupee_equivalent") @db.Decimal(10, 2)
+  type               WalletTxType
+  description        String        @db.VarChar(255)
+  scratchCardId      String?       @unique @map("scratch_card_id") // one credit per card
+  payoutUpiId        String?       @map("payout_upi_id") @db.VarChar(100) // REDEMPTION only
+  payoutStatus       PayoutStatus? @map("payout_status") // REDEMPTION only
+  payoutReference    String?       @map("payout_reference") @db.VarChar(100) // UTR / bank ref when PAID
+  payoutProcessedAt  DateTime?     @map("payout_processed_at")
+  processedByAdminId String?       @map("processed_by_admin_id")
+  adminNote          String?       @map("admin_note") @db.VarChar(500)
+  refundOfTxId       String?       @unique @map("refund_of_tx_id") // one refund per failed payout
+  timestamp          DateTime      @default(now())
 
-  user            User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, timestamp])
   @@index([type, payoutStatus, timestamp])
@@ -1559,15 +1677,15 @@ model WalletTransaction {
 }
 
 model SavedUpi {
-  id         String   @id @default(cuid())
-  userId     String   @map("user_id")
-  upiId      String   @map("upi_id") @db.VarChar(100)
-  label      String?  @db.VarChar(60)
-  isDefault  Boolean  @default(false) @map("is_default")
-  createdAt  DateTime @default(now()) @map("created_at")
-  updatedAt  DateTime @updatedAt @map("updated_at")
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  upiId     String   @map("upi_id") @db.VarChar(100)
+  label     String?  @db.VarChar(60)
+  isDefault Boolean  @default(false) @map("is_default")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
-  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, upiId])
   @@index([userId, isDefault])
@@ -1575,14 +1693,14 @@ model SavedUpi {
 }
 
 model VehicleMarker {
-  kind String @id @db.VarChar(8)
-  png Bytes @db.MediumBlob
+  kind      String   @id @db.VarChar(8)
+  png       Bytes    @db.MediumBlob
   updatedAt DateTime @updatedAt
 }
 
 model FestivalTheme {
-  id Int @id
-  config Json
+  id        Int      @id
+  config    Json
   updatedAt DateTime @updatedAt
 }
 
@@ -1611,18 +1729,18 @@ enum ExpenseSplitType {
 }
 
 model ExpenseGroup {
-  id          String             @id @default(cuid())
-  name        String             @db.VarChar(80)
-  emoji       String?            @db.VarChar(16)
-  type        ExpenseGroupType   @default(CUSTOM)
-  linkId      String?            @map("link_id") @db.VarChar(64)
-  currency    String             @default("INR") @db.VarChar(8)
-  joinCode    String             @unique @map("join_code") @db.VarChar(12)
-  createdById String             @map("created_by_id")
-  totalBudget Decimal?           @map("total_budget") @db.Decimal(12, 2)
-  isArchived  Boolean            @default(false) @map("is_archived")
-  createdAt   DateTime           @default(now()) @map("created_at")
-  updatedAt   DateTime           @updatedAt @map("updated_at")
+  id          String           @id @default(cuid())
+  name        String           @db.VarChar(80)
+  emoji       String?          @db.VarChar(16)
+  type        ExpenseGroupType @default(CUSTOM)
+  linkId      String?          @map("link_id") @db.VarChar(64)
+  currency    String           @default("INR") @db.VarChar(8)
+  joinCode    String           @unique @map("join_code") @db.VarChar(12)
+  createdById String           @map("created_by_id")
+  totalBudget Decimal?         @map("total_budget") @db.Decimal(12, 2)
+  isArchived  Boolean          @default(false) @map("is_archived")
+  createdAt   DateTime         @default(now()) @map("created_at")
+  updatedAt   DateTime         @updatedAt @map("updated_at")
 
   members     ExpenseGroupMember[]
   expenses    Expense[]
@@ -1636,14 +1754,14 @@ model ExpenseGroup {
 }
 
 model ExpenseGroupMember {
-  id       String       @id @default(cuid())
-  groupId  String       @map("group_id")
-  userId   String       @map("user_id")
-  role     String       @default("MEMBER") @db.VarChar(16) // OWNER | MEMBER
-  isActive Boolean      @default(true) @map("is_active")
-  joinedAt DateTime     @default(now()) @map("joined_at")
+  id       String   @id @default(cuid())
+  groupId  String   @map("group_id")
+  userId   String   @map("user_id")
+  role     String   @default("MEMBER") @db.VarChar(16) // OWNER | MEMBER
+  isActive Boolean  @default(true) @map("is_active")
+  joinedAt DateTime @default(now()) @map("joined_at")
 
-  group    ExpenseGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group ExpenseGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
 
   @@unique([groupId, userId])
   @@index([userId, isActive])
@@ -1652,15 +1770,15 @@ model ExpenseGroupMember {
 
 // Custom categories of one book (defaults live in code, see expense.categories.js).
 model ExpenseCategory {
-  id          String       @id @default(cuid())
-  groupId     String       @map("group_id")
-  name        String       @db.VarChar(40)
-  icon        String       @default("label") @db.VarChar(40)
-  color       String       @default("#64748B") @db.VarChar(9)
-  createdById String       @map("created_by_id")
-  createdAt   DateTime     @default(now()) @map("created_at")
+  id          String   @id @default(cuid())
+  groupId     String   @map("group_id")
+  name        String   @db.VarChar(40)
+  icon        String   @default("label") @db.VarChar(40)
+  color       String   @default("#64748B") @db.VarChar(9)
+  createdById String   @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
 
-  group       ExpenseGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group ExpenseGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
 
   @@unique([groupId, name])
   @@map("expense_categories")
@@ -1680,8 +1798,8 @@ model Expense {
   createdAt   DateTime         @default(now()) @map("created_at")
   updatedAt   DateTime         @updatedAt @map("updated_at")
 
-  group       ExpenseGroup     @relation(fields: [groupId], references: [id], onDelete: Cascade)
-  shares      ExpenseShare[]
+  group  ExpenseGroup   @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  shares ExpenseShare[]
 
   @@index([groupId, spentAt])
   @@index([paidById])
@@ -1695,7 +1813,7 @@ model ExpenseShare {
   amount    Decimal  @db.Decimal(12, 2) // what this person owes for the expense
   value     Decimal? @db.Decimal(12, 4) // raw input: exact amount, percent or shares
 
-  expense   Expense  @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  expense Expense @relation(fields: [expenseId], references: [id], onDelete: Cascade)
 
   @@unique([expenseId, userId])
   @@index([userId])
@@ -1703,29 +1821,29 @@ model ExpenseShare {
 }
 
 model ExpenseSettlement {
-  id          String       @id @default(cuid())
-  groupId     String       @map("group_id")
-  fromUserId  String       @map("from_user_id") // who paid back
-  toUserId    String       @map("to_user_id")   // who received
-  amount      Decimal      @db.Decimal(12, 2)
-  method      String       @default("CASH") @db.VarChar(16) // CASH | UPI | OTHER
-  note        String?      @db.VarChar(200)
-  createdById String       @map("created_by_id")
-  createdAt   DateTime     @default(now()) @map("created_at")
+  id          String   @id @default(cuid())
+  groupId     String   @map("group_id")
+  fromUserId  String   @map("from_user_id") // who paid back
+  toUserId    String   @map("to_user_id") // who received
+  amount      Decimal  @db.Decimal(12, 2)
+  method      String   @default("CASH") @db.VarChar(16) // CASH | UPI | OTHER
+  note        String?  @db.VarChar(200)
+  createdById String   @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
 
-  group       ExpenseGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group ExpenseGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
 
   @@index([groupId, createdAt])
   @@map("expense_settlements")
 }
 
 model ExpenseBudget {
-  id          String       @id @default(cuid())
-  groupId     String       @map("group_id")
-  categoryKey String       @map("category_key") @db.VarChar(40)
-  amount      Decimal      @db.Decimal(12, 2)
+  id          String  @id @default(cuid())
+  groupId     String  @map("group_id")
+  categoryKey String  @map("category_key") @db.VarChar(40)
+  amount      Decimal @db.Decimal(12, 2)
 
-  group       ExpenseGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group ExpenseGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
 
   @@unique([groupId, categoryKey])
   @@map("expense_budgets")
