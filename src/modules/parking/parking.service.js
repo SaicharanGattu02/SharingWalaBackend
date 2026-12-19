@@ -738,6 +738,33 @@ export const listNearbySlots = async ({ lat, lng, query, vehicleType }) => {
   return filtered;
 };
 
+/** One slot for its public page (owner phone is never exposed). */
+export const getSlot = async (slotId, { lat, lng } = {}) => {
+  const now = new Date();
+  const slot = await prisma.parkingSlot.findUnique({
+    where: { id: String(slotId) },
+    include: {
+      owner: ownerSelect,
+      bookings: {
+        where: { status: 'CONFIRMED', bookingDate: { lte: now } },
+        select: { bookingDate: true, durationHours: true, endAt: true },
+      },
+    },
+  });
+  if (!slot) throw new ApiError(404, 'Parking slot not found');
+  const userLat = lat !== undefined && lat !== '' ? Number(lat) : null;
+  const userLng = lng !== undefined && lng !== '' ? Number(lng) : null;
+  const latestEnd = (slot.bookings || [])
+    .map((b) => bookingEnd(b))
+    .filter((end) => end > now)
+    .reduce((max, end) => (!max || end > max ? end : max), null);
+  return {
+    ...formatSlot(slot, userLat, userLng),
+    occupiedNow: Boolean(latestEnd),
+    occupiedUntil: latestEnd ? latestEnd.toISOString() : null,
+  };
+};
+
 export const getMySlots = async (userId) => {
   const now = new Date();
   const slots = await prisma.parkingSlot.findMany({

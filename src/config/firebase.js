@@ -75,8 +75,23 @@ try {
   console.error('❌ [Firebase Admin] Initialization failed:', e.message);
 }
 
-export const registerUserFcmToken = async (userId, fcmToken) => {
+export const registerUserFcmToken = async (userId, fcmToken, deviceType = 'ANDROID') => {
   if (!userId || !fcmToken) return;
+  // Website (browser) push tokens live only in the database, tagged WEB, so they
+  // never receive app-only pushes such as calls (see getDeliverableTokens).
+  if (String(deviceType).toUpperCase() === 'WEB') {
+    try {
+      await prisma.userDevice.upsert({
+        where: { deviceToken: fcmToken },
+        update: { userId, deviceType: 'WEB', appVersion: 'WEB_PUSH', lastActiveAt: new Date() },
+        create: { userId, deviceToken: fcmToken, deviceType: 'WEB', appVersion: 'WEB_PUSH', lastActiveAt: new Date() },
+      });
+      console.log(`🌐 [FCM] Registered web push token for user ${userId}`);
+    } catch (err) {
+      console.warn('⚠️ [FCM] web token upsert warning:', err.message);
+    }
+    return;
+  }
   // A device token belongs to exactly one account. If another account used
   // this phone before, stop sending that account's calls/pushes here.
   for (const [otherUserId, set] of userFcmTokens.entries()) {
@@ -190,7 +205,7 @@ const getDeliverableTokens = async (userId) => {
   const tokens = new Set(getUserFcmTokens(userId));
   try {
     const devices = await prisma.userDevice.findMany({
-      where: { userId, deviceToken: { contains: ':' } },
+      where: { userId, deviceToken: { contains: ':' }, deviceType: { not: 'WEB' } },
       select: { deviceToken: true },
     });
     devices.forEach((d) => {
@@ -233,13 +248,41 @@ const handleSendResults = (results, tokens, userId, label) => {
   return successCount;
 };
 
-/** Stop all pushes to this user (call on logout). */
+/** Website push tokens for a user (browser notifications; HomelyStay only). */
+const getWebPushTokens = async (userId) => {
+  try {
+    const rows = await prisma.userDevice.findMany({
+      where: { userId, deviceType: 'WEB', appVersion: 'WEB_PUSH' },
+      select: { deviceToken: true },
+    });
+    return rows.map((r) => r.deviceToken);
+  } catch (_) {
+    return [];
+  }
+};
+
+/** Forget one push token of this user (e.g. the website turning its alerts off). */
+export const unregisterFcmToken = async (userId, fcmToken) => {
+  if (!userId || !fcmToken) return;
+  const set = userFcmTokens.get(userId);
+  if (set?.delete(fcmToken)) {
+    if (set.size === 0) userFcmTokens.delete(userId);
+    saveTokens();
+  }
+  try {
+    await prisma.userDevice.deleteMany({ where: { userId, deviceToken: fcmToken } });
+  } catch (err) {
+    console.warn('⚠️ [FCM] Failed to remove token:', err.message);
+  }
+};
+
+/** Stop all app pushes to this user (call on app logout). Website alerts are separate. */
 export const unregisterUserFcmTokens = async (userId) => {
   if (!userId) return;
   if (userFcmTokens.delete(userId)) saveTokens();
   try {
     await prisma.userDevice.deleteMany({
-      where: { userId, deviceToken: { contains: ':' } },
+      where: { userId, deviceToken: { contains: ':' }, deviceType: { not: 'WEB' } },
     });
   } catch (err) {
     console.warn('⚠️ [FCM] Failed to clear tokens on logout:', err.message);
@@ -341,7 +384,10 @@ export const sendIncomingCallPush = async ({
     return voipSent;
   }
 
-  const tokens = await getDeliverableTokens(targetUserId);
+  const appTokens = await getDeliverableTokens(targetUserId);
+  // The website only has HomelyStay, so browsers only get HomelyStay updates.
+  const webTokens = data.module === 'homestay' ? await getWebPushTokens(targetUserId) : [];
+  const tokens = [...appTokens, ...webTokens];
   if (tokens.length === 0) {
     console.log(`ℹ️ [FCM] No registered push token for user ${targetUserId}`);
     return voipSent;
@@ -512,7 +558,16 @@ export const sendRideNotificationPush = async ({
         : undefined);
 
   const results = await Promise.allSettled(
-    tokens.map((token) => {
+    tokens.map((token, index) => {
+      // Browsers: data-only message; the website's service worker (public/sw-push.js)
+      // shows it and opens the matching website page when clicked.
+      if (index >= appTokens.length) {
+        return getMessaging(firebaseApp).send({
+          token,
+          data: stringifiedData,
+          webpush: { headers: { Urgency: 'high', TTL: String(24 * 60 * 60) } },
+        });
+      }
       // Chat messages are rendered by the app's own notification handler (with Reply /
       // Mark as Read actions). Sending an OS `notification` block alongside `data`
       // causes Android to show a second plain tray notification for every message.

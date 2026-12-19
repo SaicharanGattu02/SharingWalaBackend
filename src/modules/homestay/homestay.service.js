@@ -643,7 +643,7 @@ export const searchStays = async (viewerId, q) => {
 
 export const getStayDetails = async (viewerId, stayId) => {
   const stay = await getLiveStay(prisma, stayId);
-  const isHost = stay.hostId === viewerId;
+  const isHost = Boolean(viewerId) && stay.hostId === viewerId;
   const isLive = stay.isActive && !stay.isSuspended;
   if (!isLive && !isHost) throw new ApiError(404, 'This stay is not taking bookings right now.');
 
@@ -660,10 +660,12 @@ export const getStayDetails = async (viewerId, stayId) => {
       orderBy: { createdAt: 'desc' },
       take: 5,
     }),
-    prisma.homeStayBooking.findFirst({
-      where: { stayId, guestId: viewerId, status: { in: ACTIVE_STATUSES } },
-      select: { id: true },
-    }),
+    viewerId
+      ? prisma.homeStayBooking.findFirst({
+          where: { stayId, guestId: viewerId, status: { in: ACTIVE_STATUSES } },
+          select: { id: true },
+        })
+      : null,
     prisma.homeStayBooking.count({ where: { stay: { hostId: stay.hostId }, status: 'COMPLETED' } }),
   ]);
 

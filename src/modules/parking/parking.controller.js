@@ -7,6 +7,11 @@ export const listNearbySlots = asyncHandler(async (req, res) => {
   res.status(200).json(new ApiResponse(200, slots, 'Parking slots fetched'));
 });
 
+export const getSlot = asyncHandler(async (req, res) => {
+  const slot = await parkingService.getSlot(req.params.id, req.query);
+  res.status(200).json(new ApiResponse(200, slot, 'Parking slot fetched'));
+});
+
 export const getSlotAvailability = asyncHandler(async (req, res) => {
   const data = await parkingService.getSlotAvailability(
     req.params.id,

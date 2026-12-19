@@ -31,12 +31,12 @@ export const getConfig = asyncHandler(async (req, res) => {
 // ---- Discovery ----
 
 export const searchStays = asyncHandler(async (req, res) => {
-  const { stays, pagination } = await homestayService.searchStays(req.user.id, req.query);
+  const { stays, pagination } = await homestayService.searchStays(req.user?.id ?? null, req.query);
   ok(res, stays, stays.length ? 'Stays fetched' : 'No stays match your search', 200, { pagination });
 });
 
 export const getStayDetails = asyncHandler(async (req, res) => {
-  ok(res, await homestayService.getStayDetails(req.user.id, req.params.id), 'Stay fetched');
+  ok(res, await homestayService.getStayDetails(req.user?.id ?? null, req.params.id), 'Stay fetched');
 });
 
 export const getStayReviews = asyncHandler(async (req, res) => {
@@ -45,7 +45,7 @@ export const getStayReviews = asyncHandler(async (req, res) => {
 });
 
 export const getQuote = asyncHandler(async (req, res) => {
-  ok(res, await homestayService.getQuote(req.user.id, req.params.id, req.query), 'Quote fetched');
+  ok(res, await homestayService.getQuote(req.user?.id ?? null, req.params.id, req.query), 'Quote fetched');
 });
 
 // ---- Host listings ----

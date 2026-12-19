@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { authenticate } from '../../middlewares/auth.middleware.js';
+import { authenticate, optionalAuthenticate } from '../../middlewares/auth.middleware.js';
 import { validate } from '../../middlewares/validate.middleware.js';
 import {
   bookSlotSchema,
@@ -14,6 +14,13 @@ import {
 import * as parkingController from './parking.controller.js';
 
 const router = Router();
+
+// Browsing is public (website visitors can look before signing in);
+// everything that reads or changes a user's data needs a login.
+router.get('/slots', optionalAuthenticate, parkingController.listNearbySlots);
+router.get('/slots/:id/availability', optionalAuthenticate, parkingController.getSlotAvailability);
+router.get('/slots/:id', optionalAuthenticate, parkingController.getSlot);
+
 router.use(authenticate);
 
 router.get('/kyc/status', parkingController.getParkingKycStatus);
@@ -21,8 +28,6 @@ router.post('/kyc/apply', validate(submitParkingKycSchema), parkingController.su
 router.post('/kyc/send-otp', validate(sendParkingKycOtpSchema), parkingController.sendParkingKycPhoneOtp);
 router.post('/kyc/verify-otp', validate(verifyParkingKycOtpSchema), parkingController.verifyParkingKycPhoneOtp);
 
-router.get('/slots', parkingController.listNearbySlots);
-router.get('/slots/:id/availability', parkingController.getSlotAvailability);
 router.get('/slots/:id/bookings', parkingController.getSlotBookings);
 router.get('/my-slots', parkingController.getMySlots);
 router.post('/slots', validate(createSlotSchema), parkingController.createSlot);

@@ -69,6 +69,15 @@ export const deleteNotification = asyncHandler(async (req, res) => {
   );
 });
 
+export const removeDeviceToken = asyncHandler(async (req, res) => {
+  const token = req.body?.deviceToken || req.body?.fcmToken || req.body?.token;
+  if (!token) {
+    throw new ApiError(400, 'deviceToken is required');
+  }
+  await notificationService.removeDeviceToken(req.user.id, String(token));
+  return res.status(200).json(new ApiResponse(200, { removed: true }, 'Device token removed'));
+});
+
 export const registerDeviceToken = asyncHandler(async (req, res) => {
   const userId = req.user.id;
   const token = req.body.deviceToken || req.body.fcmToken || req.body.fcm_token || req.body.token || req.body.device_token;

@@ -8,6 +8,7 @@ const router = Router();
 router.use(authenticate);
 
 router.post('/device-token', notificationController.registerDeviceToken);
+router.delete('/device-token', notificationController.removeDeviceToken);
 router.post('/fcm-token', notificationController.registerDeviceToken);
 router.get('/', notificationController.getNotifications);
 router.get('/unread-count', notificationController.getUnreadCount);

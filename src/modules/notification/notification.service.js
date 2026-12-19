@@ -1,6 +1,6 @@
 import { prisma, withDbTimeout } from '../../config/db.js';
 import { getIO } from '../../config/socket.js';
-import { sendRideNotificationPush, registerUserFcmToken } from '../../config/firebase.js';
+import { sendRideNotificationPush, registerUserFcmToken, unregisterFcmToken } from '../../config/firebase.js';
 
 export const formatTimeAgo = (date) => {
   if (!date) return 'Just now';
@@ -274,7 +274,13 @@ export const createNotification = async ({
  */
 export const saveDeviceToken = async (userId, deviceToken, deviceType = 'ANDROID') => {
   if (!userId || !deviceToken) return;
-  await registerUserFcmToken(userId, deviceToken);
+  await registerUserFcmToken(userId, deviceToken, deviceType);
+};
+
+/** Remove one push token of this user (the website turning its alerts off or signing out). */
+export const removeDeviceToken = async (userId, deviceToken) => {
+  if (!userId || !deviceToken) return;
+  await unregisterFcmToken(userId, deviceToken);
 };
 
 /**
