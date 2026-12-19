@@ -1,3 +1,5 @@
+import { featureIntent } from './wala_ai.features.js';
+
 /**
  * Multilingual NLU & Fuzzy Normalization Engine for Wala AI.
  * Supports English, Hindi, Hinglish, Telugu, Telugu-English, shorthand,
@@ -358,7 +360,12 @@ export function analyzeMessage(message, prevContext = {}) {
     (hasBookAction && !hasParking && !hasStranger && !hasMyBookings && !hasCancel) ||
     Boolean(parseFromTo(norm).origin && parseFromTo(norm).destination);
 
-  if (prevContext.pendingAction && (isAffirmative || isNegative)) {
+  const feature = featureIntent(message, prevContext.lastIntent);
+  if (feature && hasSafetySos) {
+    intents.push('SAFETY_SOS');
+  } else if (feature) {
+    intents.push(feature);
+  } else if (prevContext.pendingAction && (isAffirmative || isNegative)) {
     intents.push(isAffirmative ? 'CONFIRM_PENDING' : 'DECLINE_PENDING');
   } else {
     if (hasCancel && (hasMyBookings || /\bbooking\b/.test(norm) || prevContext.lastBookingId)) {

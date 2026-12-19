@@ -1,3 +1,6 @@
+import { featureAnswer } from './wala_ai.features.js';
+import { getProfileSummary } from '../homestay/homestay.service.js';
+import { listGroups } from '../expenses/expense.service.js';
 import { prisma } from '../../config/db.js';
 import { ApiError } from '../../utils/apiError.js';
 import * as parkingService from '../parking/parking.service.js';
@@ -755,7 +758,18 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, preferr
   let requiresConfirmation = false;
   let pendingAction = null;
 
-  if (primaryIntent === 'CONFIRM_PENDING' && prevCtx.pendingAction) {
+  const feature = await featureAnswer(primaryIntent, message, userId, { getProfileSummary, listGroups });
+  if (feature) {
+    ({ reply, actions, suggestions } = feature);
+    // A later "book it" must not resume a ride from before this conversation.
+    delete mergedCtx.selectedRideId;
+    delete mergedCtx.lastBookingId;
+    mergedCtx.origin = null;
+    mergedCtx.destination = null;
+    mergedCtx.budget = null;
+    mergedCtx.people = null;
+    mergedCtx.days = null;
+  } else if (primaryIntent === 'CONFIRM_PENDING' && prevCtx.pendingAction) {
     const res = await executeConfirmedAction(userId, prevCtx.pendingAction);
     reply = res.reply;
     cards = res.cards;
@@ -1234,6 +1248,8 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, preferr
         'Hi! I\'m **Wala AI**, your quick shortcut for SharingWala. Tell me what you need — even in shorthand, Hindi, or Telugu!\n\n' +
         '- **Find or book a ride** ("ride to Hitech City")\n' +
         '- **Park or list parking** ("parking near Madhapur")\n' +
+        '- **HomelyStay** ("show my stays" or "host my home")\n' +
+        '- **Expenses** ("split 1200 among 4 friends")\n' +
         '- **Check or cancel bookings** ("my bookings")\n' +
         '- **Plan a trip** ("3-day Manali trip under ₹15,000")';
       actions = [
@@ -1247,10 +1263,15 @@ export const handleChat = async (userId, { sessionId, message, lat, lng, preferr
       'Book nearby parking',
       'Show my bookings',
       'How to add parking?',
+      'Find a stay',
+      'Split a bill',
+      'Find a stay',
+      'Show my expense balances',
     ];
   }
 
-  const finalReply = await synthesizeWithGemini({
+  // Keep private summaries and computed amounts inside SharingWala.
+  const finalReply = feature ? reply : await synthesizeWithGemini({
     userMessage: message,
     language: effectiveLang,
     toolSummary: { intent: primaryIntent, cardsCount: cards.length, requiresConfirmation },
