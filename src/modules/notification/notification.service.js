@@ -87,6 +87,12 @@ export const mapNotificationMetadata = (notif) => {
       iconName = 'local_parking_rounded';
       iconColor = '#10B981';
       break;
+    case 'HOMESTAY_UPDATE':
+      category = 'bookings';
+      route = '/homestay';
+      iconName = 'cottage_rounded';
+      iconColor = '#F59E0B';
+      break;
     case 'RIDE_CANCELLED':
     case 'TRIP_CANCELLED':
       category = 'rides';

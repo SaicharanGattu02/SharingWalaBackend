@@ -138,3 +138,11 @@ export const adminSetSuspended = asyncHandler(async (req, res) => {
 export const adminListBookings = asyncHandler(async (req, res) => {
   ok(res, await homestayService.adminListBookings(req.query), 'Homestay bookings retrieved');
 });
+
+export const adminStats = asyncHandler(async (req, res) => {
+  ok(res, await homestayService.adminStats(), 'Homestay stats retrieved');
+});
+
+export const adminCancelBooking = asyncHandler(async (req, res) => {
+  ok(res, await homestayService.adminCancelBooking(req.params.id, req.body.reason), 'Booking cancelled and both sides notified');
+});

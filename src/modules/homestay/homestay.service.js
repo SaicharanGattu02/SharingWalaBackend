@@ -236,6 +236,16 @@ const bookingInclude = {
   review: true,
 };
 
+/** App screen a notification opens (GoRouter path; the app reads the query). */
+const routeFor = ({ screen, bookingId, stayId }) => {
+  if (bookingId && ['homestay_trip', 'homestay_host_booking', 'homestay_review'].includes(screen)) {
+    return `/homestay/booking?id=${bookingId}`;
+  }
+  if (stayId && screen === 'homestay_stay') return `/homestay/stay?id=${stayId}`;
+  if (screen === 'homestay_my_stays') return '/homestay/hosting?tab=2';
+  return '/homestay';
+};
+
 const notify = async (userId, title, message, data = {}) => {
   try {
     await createNotification({
@@ -243,7 +253,7 @@ const notify = async (userId, title, message, data = {}) => {
       type: 'HOMESTAY_UPDATE',
       title,
       message,
-      data: { module: 'homestay', ...data },
+      data: { module: 'homestay', route: routeFor(data), ...data },
     });
   } catch (err) {
     console.error('[HomelyStay] notification failed:', err.message);
@@ -1105,8 +1115,27 @@ export const adminSetSuspended = async (stayId, { isSuspended, reason }) => {
   return formatStay(updated, { revealPrivate: true });
 };
 
-export const adminListBookings = async ({ status, page, limit }) => {
-  const where = status && !['UPCOMING', 'PAST'].includes(status) ? { status } : {};
+export const adminListBookings = async ({ status, search, stayId, page, limit }) => {
+  const where = {};
+  if (status === 'UPCOMING') {
+    Object.assign(where, { status: { in: OPEN_STATUSES }, checkOut: { gte: todayIst() } });
+  } else if (status === 'PAST') {
+    where.status = { in: ['COMPLETED', 'CANCELLED', 'REJECTED'] };
+  } else if (status) {
+    where.status = status;
+  }
+  if (stayId) where.stayId = stayId;
+  if (search) {
+    where.OR = [
+      { id: { contains: search } },
+      { stay: { title: { contains: search } } },
+      { stay: { city: { contains: search } } },
+      { guest: { displayName: { contains: search } } },
+      { guest: { phone: { contains: search } } },
+      { stay: { host: { displayName: { contains: search } } } },
+      { stay: { host: { phone: { contains: search } } } },
+    ];
+  }
   const [total, rows] = await Promise.all([
     prisma.homeStayBooking.count({ where }),
     prisma.homeStayBooking.findMany({
@@ -1118,7 +1147,83 @@ export const adminListBookings = async ({ status, page, limit }) => {
     }),
   ]);
   return {
-    bookings: rows.map((b) => ({ ...formatBooking(b, b.stay.hostId), host: formatPerson(b.stay.host, { withPhone: true }) })),
+    bookings: rows.map((b) => ({
+      ...formatBooking(b, b.stay.hostId),
+      host: formatPerson(b.stay.host, { withPhone: true }),
+      guest: formatPerson(b.guest, { withPhone: true }),
+    })),
     pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
   };
+};
+
+/** Numbers for the admin HomelyStay dashboard cards. */
+export const adminStats = async () => {
+  await settleExpired();
+  const today = todayIst();
+  const live = { deletedAt: null };
+  const [
+    totalStays,
+    liveStays,
+    suspendedStays,
+    totalBookings,
+    pendingRequests,
+    upcoming,
+    completed,
+    closed,
+    completedValue,
+    rating,
+    hosts,
+  ] = await Promise.all([
+    prisma.homeStay.count({ where: live }),
+    prisma.homeStay.count({ where: { ...live, isActive: true, isSuspended: false } }),
+    prisma.homeStay.count({ where: { ...live, isSuspended: true } }),
+    prisma.homeStayBooking.count(),
+    prisma.homeStayBooking.count({ where: { status: 'PENDING' } }),
+    prisma.homeStayBooking.count({ where: { status: { in: ACTIVE_STATUSES }, checkOut: { gte: today } } }),
+    prisma.homeStayBooking.count({ where: { status: 'COMPLETED' } }),
+    prisma.homeStayBooking.count({ where: { status: { in: ['CANCELLED', 'REJECTED'] } } }),
+    prisma.homeStayBooking.aggregate({ where: { status: 'COMPLETED' }, _sum: { totalAmount: true } }),
+    prisma.homeStayReview.aggregate({ _avg: { rating: true }, _count: { _all: true } }),
+    prisma.homeStay.groupBy({ by: ['hostId'], where: live }),
+  ]);
+  return {
+    totalStays,
+    liveStays,
+    pausedStays: totalStays - liveStays - suspendedStays,
+    suspendedStays,
+    totalHosts: hosts.length,
+    totalBookings,
+    pendingRequests,
+    upcomingStays: upcoming,
+    completedStays: completed,
+    cancelledOrRejected: closed,
+    /** Paid host-to-guest directly; SharingWala collects none of it. */
+    completedStayValue: money(completedValue._sum.totalAmount || 0),
+    averageRating: rating._count._all ? Number((rating._avg.rating || 0).toFixed(2)) : null,
+    totalReviews: rating._count._all,
+  };
+};
+
+/** Safety/moderation: admin cancels a booking and both sides are told why. */
+export const adminCancelBooking = async (bookingId, reason) => {
+  const existing = await prisma.homeStayBooking.findUnique({ where: { id: bookingId }, include: bookingInclude });
+  if (!existing) throw new ApiError(404, 'Booking not found');
+  if (!OPEN_STATUSES.includes(existing.status)) {
+    throw new ApiError(400, `This booking is already ${STATUS_LABELS[existing.status].toLowerCase()}.`);
+  }
+  const booking = await prisma.homeStayBooking.update({
+    where: { id: bookingId },
+    data: { status: 'CANCELLED', cancelledAt: new Date(), cancelledBy: 'admin', cancelReason: reason },
+    include: bookingInclude,
+  });
+  const msg = `SharingWala cancelled the stay at ${booking.stay.title} (${dayString(booking.checkIn)}): ${reason}`;
+  await Promise.all([
+    notify(booking.guestId, 'Stay cancelled by SharingWala', msg, { bookingId, stayId: booking.stayId, screen: 'homestay_trip' }),
+    notify(booking.stay.hostId, 'Booking cancelled by SharingWala', msg, {
+      bookingId,
+      stayId: booking.stayId,
+      screen: 'homestay_host_booking',
+    }),
+  ]);
+  return formatBooking(booking, booking.stay.hostId);
 };

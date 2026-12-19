@@ -157,3 +157,21 @@ export const adminSuspendSchema = {
     reason: z.string().trim().max(500).optional(),
   }),
 };
+
+export const adminListBookingsSchema = {
+  query: z.object({
+    status: z
+      .enum(['PENDING', 'CONFIRMED', 'CHECKED_IN', 'COMPLETED', 'CANCELLED', 'REJECTED', 'UPCOMING', 'PAST'])
+      .optional(),
+    search: z.string().trim().max(100).optional(),
+    stayId: z.string().trim().max(64).optional(),
+    page: z.coerce.number().int().min(1).optional().default(1),
+    limit: z.coerce.number().int().min(1).max(100).optional().default(20),
+  }),
+};
+
+export const adminCancelBookingSchema = {
+  body: z.object({
+    reason: z.string().trim().min(5, 'Tell the guest and host why (at least 5 characters)').max(500),
+  }),
+};
