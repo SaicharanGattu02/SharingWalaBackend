@@ -89,6 +89,7 @@ export const registerUserFcmToken = async (userId, fcmToken, deviceType = 'ANDRO
       console.log(`🌐 [FCM] Registered web push token for user ${userId}`);
     } catch (err) {
       console.warn('⚠️ [FCM] web token upsert warning:', err.message);
+      throw err;
     }
     return;
   }
@@ -248,7 +249,7 @@ const handleSendResults = (results, tokens, userId, label) => {
   return successCount;
 };
 
-/** Website push tokens for a user (browser notifications; HomelyStay only). */
+/** Website push tokens for a user (browser notifications). */
 const getWebPushTokens = async (userId) => {
   try {
     const rows = await prisma.userDevice.findMany({
@@ -384,10 +385,7 @@ export const sendIncomingCallPush = async ({
     return voipSent;
   }
 
-  const appTokens = await getDeliverableTokens(targetUserId);
-  // The website only has HomelyStay, so browsers only get HomelyStay updates.
-  const webTokens = data.module === 'homestay' ? await getWebPushTokens(targetUserId) : [];
-  const tokens = [...appTokens, ...webTokens];
+  const tokens = await getDeliverableTokens(targetUserId);
   if (tokens.length === 0) {
     console.log(`ℹ️ [FCM] No registered push token for user ${targetUserId}`);
     return voipSent;
@@ -529,7 +527,14 @@ export const sendRideNotificationPush = async ({
     }
   }
 
-  const tokens = await getDeliverableTokens(targetUserId);
+  const browserEvent = data.module === 'homestay' || data.type === 'CHAT_MESSAGE' ||
+    ['PARKING_UPDATE', 'PARKING_KYC'].includes(data.type) || Boolean(data.rideId) ||
+    /^(RIDE_|BOOKING_)/.test(data.type || '');
+  const [appTokens, webTokens] = await Promise.all([
+    getDeliverableTokens(targetUserId),
+    browserEvent ? getWebPushTokens(targetUserId) : [],
+  ]);
+  const tokens = [...appTokens, ...webTokens];
   if (tokens.length === 0) {
     console.log(`ℹ️ [FCM] No registered push token for user ${targetUserId}`);
     return false;
@@ -564,7 +569,10 @@ export const sendRideNotificationPush = async ({
       if (index >= appTokens.length) {
         return getMessaging(firebaseApp).send({
           token,
-          data: stringifiedData,
+          data: isChatMessage ? {
+            type: 'CHAT_MESSAGE', conversationId: String(data.conversationId || ''),
+            title: 'SharingWala', body: 'You have a new message.',
+          } : stringifiedData,
           webpush: { headers: { Urgency: 'high', TTL: String(24 * 60 * 60) } },
         });
       }
