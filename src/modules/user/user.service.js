@@ -1,3 +1,4 @@
+import { findSchedule, scheduleDetails, scheduleInclude } from './recurringSchedule.js';
 import fs from 'fs';
 import path from 'path';
 import { prisma, withDbTimeout } from '../../config/db.js';
@@ -835,6 +836,7 @@ export const searchUserRides = async (query = {}, currentUserId = null) => {
   try {
     const recurringWhere = {
       isActive: true,
+      endDate: { gte: new Date() },
       totalSeats: { gte: seatsNeededNum },
     };
     if (mode && mode !== 'all') {
@@ -879,68 +881,14 @@ export const searchUserRides = async (query = {}, currentUserId = null) => {
 
     const recRides = await prisma.recurringRide.findMany({
       where: recurringWhere,
-      include: {
-        driver: {
-          select: {
-            userId: true, averageRating: true, totalRidesOffered: true, verificationStatus: true,
-            user: { select: { id: true, displayName: true, avatarUrl: true } },
-          },
-        },
-        vehicle: { select: { vehicleType: true, make: true, model: true, registrationNumber: true, color: true } },
-      },
+      include: scheduleInclude,
       take: hasPickupCoords || hasDropCoords ? 60 : 20,
     });
 
-    dbRecurringRides = recRides.map((rec) => {
-      const driver = rec.driver;
-      const user = driver?.user;
-      const vehicle = rec.vehicle;
-      const recMode = vehicle?.vehicleType === 'BIKE' ? 'bikepool' : 'carpool';
-      let days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
-      try {
-        if (rec.daysOfWeek) {
-          days = typeof rec.daysOfWeek === 'string' ? JSON.parse(rec.daysOfWeek) : rec.daysOfWeek;
-        }
-      } catch {}
-
-      const price = recMode === 'bikepool' ? 25.0 : 45.0;
-
-      return {
-        id: rec.id,
-        driverId: driver?.userId || user?.id || rec.driverId,
-        driverName: user?.displayName || 'Driver',
-        driverAvatar: user?.avatarUrl || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80',
-        rating: driver ? Number(driver.averageRating) : 0,
-        totalRides: driver?.totalRidesOffered || 15,
-        isVerified: driver?.verificationStatus === 'APPROVED',
-        routeMatchPercentage: scoreRouteMatch(rec, matchQuery).percent ?? 100,
-        origin: rec.startLocationName,
-        destination: rec.endLocationName,
-        departureTime: rec.departureTime || '08:30 AM',
-        date: `Recurring (${Array.isArray(days) ? days.join(', ') : 'Daily'})`,
-        mode: recMode,
-        rideType: 'recurring',
-        availableSeats: rec.totalSeats,
-        totalSeats: rec.totalSeats,
-        vehicleName: vehicle ? `${vehicle.make} ${vehicle.model}`.trim() : (recMode === 'bikepool' ? 'Motorcycle' : 'Sedan Car'),
-        vehicleNumber: vehicle?.registrationNumber || 'TS 09 EQ 1234',
-        vehicleColor: vehicle?.color || 'Black',
-        communityName: null,
-        pickupFlexibility: 'Flexible 5 mins stop',
-        notes: `Daily recurring commute (${Array.isArray(days) ? days.join(', ') : 'Daily'}). Split fuel cost.`,
-        status: 'available',
-        meetingPoint: `${rec.startLocationName} Main Gate`,
-        isWomenOnly: false,
-        pricePerSeat: price,
-        price,
-        isFree: false,
-        pricingType: 'COST_SHARING',
-        requestStatus: 'none',
-        bookingStatus: 'none',
-        isRequestSent: false,
-        userBooking: null,
-      };
-    });
+    dbRecurringRides = recRides.map(rec => ({
+      ...scheduleDetails(rec),
+      routeMatchPercentage: scoreRouteMatch(rec, matchQuery).percent ?? 100,
+    }));
   } catch (err) {
     console.error('Error fetching recurring rides for search:', err);
   }
@@ -1127,6 +1075,8 @@ export const getRideDetails = async (rideId, currentUserId = null) => {
   ]);
 
   if (!ride) {
+    const schedule = await findSchedule(prisma, rideId);
+    if (schedule) return schedule;
     // Check if it's a stranger trip
     try {
       const { getStrangerTripById, formatStrangerTripForOffered } = await import('../stranger/stranger.service.js');
