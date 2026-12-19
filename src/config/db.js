@@ -1,6 +1,7 @@
 import { PrismaClient } from '@prisma/client';
 import { env } from './env.js';
 import { ApiError } from '../utils/apiError.js';
+import { nameCase } from '../utils/nameCase.js';
 
 /**
  * DATABASE_URL with connection-pool settings filled in when it does not set them:
@@ -30,6 +31,15 @@ const prismaClientSingleton = () => {
   return new PrismaClient({
     log: env.nodeEnv === 'development' ? ['error', 'warn'] : ['error'],
     ...(url ? { datasources: { db: { url } } } : {}),
+  }).$extends({
+    // Every user name the server reads starts with a capital letter, so API
+    // responses, notifications and push messages all show "Bharath", not
+    // "bharath". The stored value is not changed.
+    result: {
+      user: {
+        displayName: { needs: { displayName: true }, compute: (user) => nameCase(user.displayName) },
+      },
+    },
   });
 };
 
